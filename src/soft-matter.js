@@ -136,7 +136,7 @@
     createBuildingStructure(centerX, baseY, columns = 6, floors = 7) {
       const width = (columns + 1) * 0.76;
       const floorHeight = 2.8; // escala de planta en metros de juego
-      const height = (floors + 1) * floorHeight;
+      const height = floors * floorHeight;
       const cols = clamp(columns * 2, 6, 16);
       const foundationRows = 2;
       // Two structural sample rows per storey preserve the full height of tall buildings.
