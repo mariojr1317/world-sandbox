@@ -278,7 +278,8 @@ function makeNPC(x = 1, y = 0.86) {
     fixedRotation: false,
     linearDamping: 0.12,
     angularDamping: 0.35,
-    allowSleep: true
+    // Los NPC mantienen activa su IA y no quedan dormidos por el solver.
+    allowSleep: false
   });
   // Un único cuerpo dinámico con torso, cabeza y zona de apoyo; puede caer y girar.
   body.createFixture(new P.Box(0.18, 0.54, V(0, -0.02)), {
@@ -1273,10 +1274,11 @@ function balanceNPC(entry) {
 function driveNPC(entry, direction, speed = 0.9) {
   if (!entry || entry.dead || !entry.body || !entry.body.isDynamic()) return;
   const body = entry.body;
+  if (body.setAwake) body.setAwake(true);
   const velocity = body.getLinearVelocity();
   const mass = Math.max(0.1, body.getMass());
   const targetVelocity = clamp(direction, -1, 1) * speed;
-  const forceX = clamp((targetVelocity - velocity.x) * mass * 5.5, -mass * 12, mass * 12);
+  const forceX = clamp((targetVelocity - velocity.x) * mass * 8.0, -mass * 18, mass * 18);
   body.applyForceToCenter(V(forceX, 0), true);
 }
 
@@ -1318,6 +1320,38 @@ function updateNPCs(dt) {
       entry.airborne = true;
       entry.fallPeakY = position.y;
       entry.maxDownwardSpeed = Math.max(0, -velocity.y);
+    }
+
+    // Reacción de miedo: una persona viva detecta cuerpos sin vida cercanos.
+    // La distancia y la diferencia de altura evitan reacciones a través de todo el mapa.
+    let nearestCorpse = null;
+    let corpseDistance = 8.5;
+    for (const other of entries) {
+      if (other === entry || other.kind !== "npc" || !other.dead || other.removed) continue;
+      const corpsePosition = other.body.getPosition();
+      const dx = corpsePosition.x - position.x;
+      const dy = corpsePosition.y - position.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance < corpseDistance && Math.abs(dy) < 3.8) {
+        corpseDistance = distance;
+        nearestCorpse = { x: corpsePosition.x, y: corpsePosition.y };
+      }
+    }
+    if (nearestCorpse) {
+      const escapeDirection = position.x <= nearestCorpse.x ? -1 : 1;
+      entry.walkDirection = escapeDirection;
+      entry.fearTimer = 5.5;
+      entry.fearSource = nearestCorpse;
+      if (entry.insideBuilding) {
+        entry.aiState = "evacuating";
+        entry.thought = "¡Pánico! Busca salir al ver a una persona muerta";
+      } else {
+        entry.aiState = "flee";
+        entry.thinkTimer = 5.5;
+        entry.thought = "¡Pánico! Huye al ver a una persona muerta";
+      }
+    } else if (entry.fearTimer > 0) {
+      entry.fearTimer = Math.max(0, entry.fearTimer - dt);
     }
 
     const group = entry.insideBuilding;
