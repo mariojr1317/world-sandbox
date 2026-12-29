@@ -158,7 +158,7 @@ function makeCrate(x = 0, y = 9) {
 function makeNPC(x = 1, y = 0.86) {
   // Escala aproximada en metros: altura humana 1,72 m y anchura 0,46 m.
   const body = world.createDynamicBody({ position: V(x, y), fixedRotation: true, linearDamping: 2.2 });
-  body.createFixture(new P.Box(0.21, 0.68, V(0, -0.12)), { density: 0.72, friction: 0.62 });
+  body.createFixture(new P.Box(0.21, 0.71, V(0, -0.15)), { density: 0.72, friction: 0.62 });
   body.createFixture(new P.Circle(V(0, 0.69), 0.17), { density: 0.42, friction: 0.4 });
   const direction = Math.random() < 0.5 ? -1 : 1;
   return addEntry(body, {
