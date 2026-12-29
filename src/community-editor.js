@@ -3,7 +3,7 @@
   const type = $("design-type"), buildingFields = $("building-editor-fields"), shipFields = $("ship-editor-fields");
   if (!type) return;
   const current = () => ({schema:1,name:($("design-name").value || "Diseño sin nombre").trim().slice(0,48),type:type.value,...(type.value==="building"?{floors:Number($("design-floors").value),columns:Number($("design-columns").value)}:{material:$("design-material").value})});
-  const valid = d => d && d.schema===1 && ["building","ship"].includes(d.type) && (d.type!=="building" || (Number.isInteger(d.floors)&&d.floors>=2&&d.floors<=21&&Number.isInteger(d.columns)&&d.columns>=2&&d.columns<=8)) && (d.type!=="ship" || ["steel","wood","aluminium","composite"].includes(d.material));
+  const valid = d => d && d.schema===1 && ["building","ship"].includes(d.type) && (d.type!=="building" || (Number.isInteger(d.floors)&&d.floors>=2&&d.floors<=21&&Number.isInteger(d.columns)&&d.columns>=2&&d.columns<=10)) && (d.type!=="ship" || ["steel","wood","aluminium","composite"].includes(d.material));
   const load = d => {if(!valid(d)) throw new Error("Diseño inválido"); window.WorldSandboxEditor.createDesign(d);};
   type.addEventListener("change",()=>{buildingFields.hidden=type.value!=="building";shipFields.hidden=type.value!=="ship";});
   $("design-create").addEventListener("click",()=>{try{load(current());}catch(e){alert(e.message);}});
