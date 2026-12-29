@@ -308,19 +308,13 @@ function makeNPC(x = 1, y = 0.86) {
 
 function buildCity() {
   makeGround(0);
-  if (landMapStyle === "twins") {
-    // Este mapa reserva el presupuesto de nodos para que existan las dos torres.
-    addTwinTowersLandmark();
-    makeCrate(-3.5, 4.5);
+  makeBuilding(7.2, 7, 6);
+  makeBuilding(15.1, 4, 5);
+  makeCrate(-3.5, 4.5);
+  if (landMapStyle === "city") {
+    generatedRandomBuildingCount = addRandomCityBuildings(cityRandomBuildingCount);
   } else {
-    makeBuilding(7.2, 7, 6);
-    makeBuilding(15.1, 4, 5);
-    makeCrate(-3.5, 4.5);
-    if (landMapStyle === "city") {
-      generatedRandomBuildingCount = addRandomCityBuildings(cityRandomBuildingCount);
-    } else {
-      generatedRandomBuildingCount = 0;
-    }
+    generatedRandomBuildingCount = 0;
   }
   if (particleWorld) particleWorld.seedSoil(-7.5, 0, 92, "sand");
   if (softMatter) softMatter.createSoilPatch(-11.2, 0.38, 7, 3);
@@ -338,30 +332,6 @@ function addRandomCityBuildings(count = 8) {
   }
   cityRandomSeed = seed;
   return created;
-}
-
-function addTwinTowersLandmark() {
-  // Dos rascacielos ficticios construidos con la malla estructural destructible habitual.
-  // No recrean un edificio real ni un suceso histórico.
-  const towers = [
-    // Torres de 21 plantas con base más ancha y una malla interior reforzada.
-    { x: 24, floors: 21, columns: 6, widthScale: 1.65, label: "Torre Norte" },
-    { x: 34.5, floors: 21, columns: 6, widthScale: 1.65, label: "Torre Sur" }
-  ];
-  for (const tower of towers) {
-    const group = makeBuilding(tower.x, tower.floors, tower.columns, tower.widthScale || 1);
-    if (!group || !group.parts.length || !group.structure) continue;
-    group.label = tower.label;
-    for (const entry of group.parts) {
-      entry.label = tower.label;
-      entry.color = "#91a8b5";
-      entry.towerLandmark = true;
-    }
-    if (group.structure.visual) {
-      group.structure.visual.palette = ["#a9bbc4", "#91a8b5", "#c4d0d5", "#708995"];
-      group.structure.visual.styleIndex = 0;
-    }
-  }
 }
 
 function buildOcean() {
@@ -897,7 +867,7 @@ function drawBackground() {
       ctx.lineTo(viewWidth, viewHeight); ctx.lineTo(0, viewHeight); ctx.closePath(); ctx.fill();
     }
     ctx.fillStyle = "rgba(70,105,116,0.17)";
-    if (landMapStyle === "city" || landMapStyle === "twins") {
+    if (landMapStyle === "city") {
       for (let i = 0; i < 18; i++) {
         const x = ((i * 137 - view.x * 9) % (viewWidth + 100) + viewWidth + 100) % (viewWidth + 100) - 50;
         const h = 24 + (i * 29 % 65);
@@ -1933,6 +1903,9 @@ canvas.addEventListener("pointerdown", event => {
     } else if (activeMatterTool === "cut") {
       const broken = softMatter.damageAt(point.x, point.y, 0.85, 1);
       toast(broken ? broken + " resortes desconectados" : "No hay resortes en ese punto");
+    } else if (activeMatterTool === "smash") {
+      const broken = softMatter.damageAt(point.x, point.y, 1.05, 1.15);
+      toast(broken ? "SMASH · sección separada (" + broken + " conexiones)" : "Haz clic sobre una estructura");
     } else if (activeMatterTool === "pin" && nodeHit) {
       softMatter.pinNode(nodeHit.node, !nodeHit.node.fixed);
       toast(nodeHit.node.fixed ? "Partícula fijada" : "Partícula liberada");
