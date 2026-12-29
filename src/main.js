@@ -281,13 +281,14 @@ function makeNPC(x = 1, y = 0.86) {
     allowSleep: true
   });
   // Un único cuerpo dinámico con torso, cabeza y zona de apoyo; puede caer y girar.
-  body.createFixture(new P.Box(0.18, 0.48, V(0, -0.02)), {
+  body.createFixture(new P.Box(0.18, 0.54, V(0, -0.02)), {
     density: 0.78, friction: 0.82, restitution: 0.02
   });
+  // Los pies y la cabeza se solapan un poco con el torso: no quedan piezas aisladas.
   body.createFixture(new P.Circle(V(0, -0.68), 0.18), {
     density: 0.52, friction: 0.88, restitution: 0.01
   });
-  body.createFixture(new P.Circle(V(0, 0.69), 0.17), {
+  body.createFixture(new P.Circle(V(0, 0.68), 0.18), {
     density: 0.32, friction: 0.55, restitution: 0.02
   });
   const direction = Math.random() < 0.5 ? -1 : 1;
@@ -1220,6 +1221,55 @@ function buildingFloorIntact(group, level) {
   return beams.filter(spring => spring.broken).length / beams.length < 0.45;
 }
 
+function npcHasGroundSupport(entry) {
+  const body = entry.body;
+  let edge = body.getContactList ? body.getContactList() : null;
+  while (edge) {
+    const contact = edge.contact;
+    if (contact && contact.isTouching && contact.isTouching()) {
+      const fixtureA = contact.getFixtureA();
+      const fixtureB = contact.getFixtureB();
+      const bodyA = fixtureA.getBody();
+      const bodyB = fixtureB.getBody();
+      const otherBody = bodyA === body ? bodyB : bodyA;
+      const otherData = otherBody && otherBody.getUserData ? otherBody.getUserData() : null;
+      const supportsCharacter = otherData &&
+        (otherData.kind === "ground" || otherData.kind === "buildingFloor" || otherData.kind === "buildingStair");
+      if (supportsCharacter) {
+        const manifold = contact.getWorldManifold && contact.getWorldManifold();
+        if (!manifold || !manifold.normal) return true;
+        // World-manifold normal points from fixture A to B; convert it to support -> NPC.
+        const supportNormalY = bodyA === body ? -manifold.normal.y : manifold.normal.y;
+        if (supportNormalY > 0.35) return true;
+      }
+    }
+    edge = edge.next;
+  }
+  return false;
+}
+
+function balanceNPC(entry) {
+  if (!entry || entry.dead || !entry.body || !entry.body.isDynamic()) return;
+  const body = entry.body;
+  if (!npcHasGroundSupport(entry)) {
+    entry.isSupported = false;
+    return; // En el aire no se aplica una fuerza que cancele la caída o la rotación.
+  }
+  entry.isSupported = true;
+  let angle = body.getAngle();
+  while (angle > Math.PI) angle -= Math.PI * 2;
+  while (angle < -Math.PI) angle += Math.PI * 2;
+  const angularVelocity = body.getAngularVelocity();
+  const mass = Math.max(0.1, body.getMass());
+  // Control postural activo y limitado: equilibra al caminar, pero no bloquea los giros.
+  const torque = clamp(
+    -angle * mass * 34 - angularVelocity * mass * 9,
+    -mass * 42,
+    mass * 42
+  );
+  body.applyTorque(torque, true);
+}
+
 function driveNPC(entry, direction, speed = 0.9) {
   if (!entry || entry.dead || !entry.body || !entry.body.isDynamic()) return;
   const body = entry.body;
@@ -1347,6 +1397,7 @@ function updateNPCs(dt) {
         }
         driveNPC(entry, entry.walkDirection, 0.72);
       }
+      balanceNPC(entry);
       continue;
     }
 
@@ -1373,6 +1424,7 @@ function updateNPCs(dt) {
           entry.thinkTimer = 4 + Math.random() * 8;
           // Conserva gravedad, velocidad y colisiones al cruzar el umbral.
         }
+        balanceNPC(entry);
         continue;
       }
     }
@@ -1383,6 +1435,7 @@ function updateNPCs(dt) {
         entry.thought = "Explorando";
       } else {
         driveNPC(entry, entry.walkDirection, 1.1);
+        balanceNPC(entry);
         continue;
       }
     }
@@ -1424,6 +1477,7 @@ function updateNPCs(dt) {
       }
     }
     driveNPC(entry, entry.walkDirection, 0.82);
+    balanceNPC(entry);
   }
 }
 
