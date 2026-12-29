@@ -345,17 +345,29 @@
     }
 
     igniteAt(x, y, radius = 1.1) {
+      // Generic environmental ignition: affect any nearby flammable material,
+      // not just building meshes. Non-flammable materials can absorb heat but
+      // never receive a burning state.
       let affected = 0;
       for (const body of this.bodies) {
-        if (body.removed || !body.visual || body.visual.type !== "building") continue;
+        if (body.removed) continue;
         for (const node of body.nodes) {
+          if (node.removed) continue;
           const distance = Math.hypot(node.x - x, node.y - y);
           if (distance > radius) continue;
-          const intensity = 0.55 + 0.45 * (1 - distance / radius);
-          node.fireIntensity = Math.max(node.fireIntensity || 0, intensity);
-          node.temp = Math.max(node.temp, 285 + intensity * 35);
-          node.burning = true;
-          affected++;
+          const nodeMat = node.materialProps || body.materialProps;
+          const falloff = 1 - distance / Math.max(0.001, radius);
+          const heat = 245 + falloff * 85;
+          node.temp = Math.max(node.temp, heat);
+          const canBurn = Number.isFinite(nodeMat.ignition) &&
+            nodeMat.ignition < Infinity && node.wetness < 0.8 && node.moisture < 0.8;
+          if (canBurn && node.temp >= nodeMat.ignition) {
+            const intensity = 0.25 + falloff * 0.35;
+            node.fireIntensity = Math.max(node.fireIntensity || 0, intensity);
+            node.burning = true;
+            node.fireSpreadTimer = Math.min(node.fireSpreadTimer || 0.5, 0.5);
+            affected++;
+          }
         }
       }
       return affected;
