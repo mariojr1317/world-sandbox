@@ -77,6 +77,7 @@
             materialProps: options.nodeMaterialAt ? (MATERIALS[options.nodeMaterialAt(row, col, rows, cols)] || mat) : mat,
             temp: this.ambientTemperature,
             wetness: 0, moisture: 0, burning: false, char: 0,
+            fireIntensity: 0, fireSpreadTimer: 0, fireSmokeTimer: 0, neighbors: [],
             foundation: row < body.foundationRows,
             fixed: options.fixedNodeAt ? !!options.fixedNodeAt(row, col, rows, cols) : (!!options.fixedBottom && row === 0),
             boundary: row === 0 || col === 0 || row === rows - 1 || col === cols - 1,
@@ -104,6 +105,8 @@
           kind, broken: false, strain: 0, seismicFatigue: 0, damage: 0, plasticOffset: 0
         };
         body.springs.push(spring);
+        if (!a.neighbors.includes(b)) a.neighbors.push(b);
+        if (!b.neighbors.includes(a)) b.neighbors.push(a);
         body.springLookup.set(this._springKey(body, a, b), spring);
       };
       for (let row = 0; row < rows; row++) {
@@ -132,7 +135,8 @@
 
     createBuildingStructure(centerX, baseY, columns = 6, floors = 7) {
       const width = (columns + 1) * 0.76;
-      const height = (floors + 1) * 0.76;
+      const floorHeight = 2.8; // escala de planta en metros de juego
+      const height = (floors + 1) * floorHeight;
       const cols = clamp(columns * 2, 6, 16);
       const foundationRows = 2;
       // Two structural sample rows per storey preserve the full height of tall buildings.
@@ -166,6 +170,7 @@
         name: "Edificio de concreto armado",
         fill: "rgba(174,180,178,0.12)",
         buoyancy: false,
+        volumeScale: 0.24, // masa numérica estable al corregir la altura de planta
         foundationRows,
         foundationDepth,
         // Continuous footing: anchor the lowest embedded row to the moving ground.
@@ -188,7 +193,11 @@
           palette: palettes[styleIndex],
           styleIndex,
           foundationRows,
-          frameCols
+          frameCols,
+        floorHeight,
+        floorCount: floors,
+        baseY,
+        doorway: { x: centerX, baseY, width: 0.92, height: 2.05 }
         }
       });
     }
@@ -237,6 +246,7 @@
         node.temp = this.ambientTemperature;
         node.wetness = node.moisture = node.char = 0;
         node.burning = false; node.molten = false; node.debris = false;
+        node.fireIntensity = 0; node.fireSpreadTimer = 0; node.fireSmokeTimer = 0;
         node.mass = node.baseMass;
       }
       for (const spring of target.springs) { spring.broken = false; spring.strain = 0; spring.seismicFatigue = 0; spring.damage = 0; spring.plasticOffset = 0; }
@@ -328,6 +338,23 @@
           const falloff = 1 - d / radius;
           const energyDelta = (temperature - node.temp) * falloff / Math.max(0.1, body.materialProps.heatCapacity);
           node.temp = Math.max(node.temp, node.temp + energyDelta);
+          affected++;
+        }
+      }
+      return affected;
+    }
+
+    igniteAt(x, y, radius = 1.1) {
+      let affected = 0;
+      for (const body of this.bodies) {
+        if (body.removed || !body.visual || body.visual.type !== "building") continue;
+        for (const node of body.nodes) {
+          const distance = Math.hypot(node.x - x, node.y - y);
+          if (distance > radius) continue;
+          const intensity = 0.55 + 0.45 * (1 - distance / radius);
+          node.fireIntensity = Math.max(node.fireIntensity || 0, intensity);
+          node.temp = Math.max(node.temp, 285 + intensity * 35);
+          node.burning = true;
           affected++;
         }
       }
@@ -443,6 +470,25 @@
         if (node.removed) continue;
         const nodeMat = node.materialProps || mat;
         let delta = (this.ambientTemperature - node.temp) * (env.waterSurfaceAt && node.wetness > 0.1 ? 0.08 : 0.012) * dt;
+        if (node.fireIntensity > 0.01) {
+          node.burning = true;
+          node.temp += 18 * node.fireIntensity * dt;
+          node.fireIntensity = Math.max(0, node.fireIntensity - dt * 0.008);
+          node.fireSpreadTimer -= dt;
+          if (node.fireSpreadTimer <= 0) {
+            node.fireSpreadTimer = 0.55 + Math.random() * 0.65;
+            for (const neighbor of node.neighbors) {
+              if (!neighbor || neighbor.removed || neighbor.fireIntensity > 0.04) continue;
+              if (Math.random() < 0.12) {
+                neighbor.fireIntensity = 0.22 + Math.random() * 0.2;
+                neighbor.temp = Math.max(neighbor.temp, 255);
+                break;
+              }
+            }
+          }
+        } else if (node.materialProps.ignition === Infinity) {
+          node.burning = false;
+        }
         if (node.burning) {
           node.temp += 34 * dt;
           node.char = clamp(node.char + dt * 0.025, 0, 1);
@@ -760,6 +806,13 @@
           const c = body.grid[row + 1] && body.grid[row + 1][col];
           const d = body.grid[row + 1] && body.grid[row + 1][col + 1];
           if (!a || !b || !c || !d || !this._cellIntact(body, a, b, c, d)) continue;
+          if (visual.type === "building" && visual.doorway) {
+            const door = visual.doorway;
+            const minX = Math.min(a.x, b.x, c.x, d.x), maxX = Math.max(a.x, b.x, c.x, d.x);
+            const minY = Math.min(a.y, b.y, c.y, d.y), maxY = Math.max(a.y, b.y, c.y, d.y);
+            if (maxX > door.x - door.width * 0.5 && minX < door.x + door.width * 0.5 &&
+                maxY > door.baseY && minY < door.baseY + door.height) continue;
+          }
           const pa = worldToScreen(a.x, a.y), pb = worldToScreen(b.x, b.y), pc = worldToScreen(c.x, c.y), pd = worldToScreen(d.x, d.y);
           let color = body.materialProps.color;
           if (visual.type === "building") {
@@ -851,6 +904,45 @@
           }
         }
         if (visual.type === "building") {
+          const door = visual.doorway;
+          if (door) {
+            const topLeft = worldToScreen(door.x - door.width * 0.5, door.baseY + door.height);
+            const bottomRight = worldToScreen(door.x + door.width * 0.5, door.baseY);
+            const doorW = bottomRight.x - topLeft.x, doorH = bottomRight.y - topLeft.y;
+            ctx.fillStyle = "rgba(15,25,29,0.96)";
+            ctx.fillRect(topLeft.x, topLeft.y, doorW, doorH);
+            ctx.strokeStyle = "#56676d";
+            ctx.lineWidth = Math.max(2, doorW * 0.045);
+            ctx.strokeRect(topLeft.x, topLeft.y, doorW, doorH);
+            ctx.fillStyle = "rgba(91,125,137,0.42)";
+            ctx.fillRect(topLeft.x + doorW * 0.08, topLeft.y + doorH * 0.06, doorW * 0.84, doorH * 0.9);
+            ctx.fillStyle = "#d4c7a8";
+            ctx.beginPath(); ctx.arc(bottomRight.x - doorW * 0.14, topLeft.y + doorH * 0.5, Math.max(1.5, doorW * 0.035), 0, Math.PI * 2); ctx.fill();
+          }
+          // Losas interiores y hueco de escaleras a escala de planta.
+          const floorHeight = visual.floorHeight || 2.8;
+          const floorCount = visual.floorCount || 1;
+          const leftEdge = body.grid[visual.foundationRows || 0][0];
+          const rightEdge = body.grid[visual.foundationRows || 0][body.cols - 1];
+          if (leftEdge && rightEdge) {
+            const lineLeftX = leftEdge.x + body.spacingX * 0.35;
+            const lineRightX = rightEdge.x - body.spacingX * 0.35;
+            ctx.strokeStyle = "rgba(39,52,57,0.72)";
+            ctx.lineWidth = 2;
+            for (let floor = 1; floor < floorCount; floor++) {
+              const y = door.baseY + floor * floorHeight;
+              const a = worldToScreen(lineLeftX, y), b = worldToScreen(lineRightX, y);
+              ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+            }
+            const stairX = door.x + (rightEdge.x - leftEdge.x) * 0.29;
+            ctx.strokeStyle = "rgba(38,52,57,0.82)";
+            ctx.lineWidth = 1.6;
+            for (let floor = 0; floor < floorCount - 1; floor++) {
+              const low = worldToScreen(stairX, door.baseY + floor * floorHeight + 0.18);
+              const high = worldToScreen(stairX + 0.34, door.baseY + (floor + 1) * floorHeight - 0.18);
+              ctx.beginPath(); ctx.moveTo(low.x, low.y); ctx.lineTo(high.x, high.y); ctx.stroke();
+            }
+          }
           const topRow = body.grid[body.rows - 1];
           const left = topRow && topRow[0];
           const right = topRow && topRow[topRow.length - 1];
