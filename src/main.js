@@ -1678,7 +1678,9 @@ function frame(time) {
           waterSurfaceAt: activeWorld === "ocean" && ocean ? x => ocean.surfaceAt(x) : null,
           waterCurrentAt: activeWorld === "ocean" && ocean ? (x, y) => ocean.currentAt(x, y) : null,
           waterDensity: 1,
-          colliders: entries
+          // Los NPC son personajes móviles, no cuerpos de prueba para empujar la malla.
+          // Excluirlos evita que sus pasos transfieran fuerzas artificiales a la estructura.
+          colliders: entries.filter(entry => entry.kind !== "npc")
         });
         syncSoftStructures();
         syncBuildingPhysics(1 / 60);
