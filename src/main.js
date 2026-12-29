@@ -1869,7 +1869,7 @@ canvas.addEventListener("pointerdown", event => {
       toast(count ? "Calor aplicado a " + count + " partículas" : "Acerca la herramienta a una malla de partículas");
     } else if (activeMatterTool === "fire") {
       const count = softMatter.igniteAt(point.x, point.y, 1.15);
-      toast(count ? "Incendio iniciado · el fuego se propaga y debilita la estructura" : "Apunta a la estructura de un edificio");
+      toast(count ? "Incendio iniciado · afecta materiales inflamables cercanos" : "Acerca la herramienta a un material inflamable");
     } else if (activeMatterTool === "cut") {
       const broken = softMatter.damageAt(point.x, point.y, 0.85, 1);
       toast(broken ? broken + " resortes desconectados" : "No hay resortes en ese punto");
