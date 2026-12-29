@@ -442,8 +442,7 @@ function switchWorld(type) {
       pendingImpacts.push({ group: a.group || a, hit: a, impactor: b, point: manifold && manifold.points && manifold.points[0] });
     }
 
-    // Any physical contact involving an aircraft causes a visual game-style crash burst.
-    // The burst is cosmetic: it adds no blast force and does not damage nearby objects.
+    // Any physical contact queues a brief, non-damaging visual collision effect and despawn.
     const aircraft = [a, b].filter(entry => entry && entry.kind === "plane" && !entry.crashed);
     if (aircraft.length) {
       const manifold = contact.getWorldManifold ? contact.getWorldManifold() : null;
@@ -545,31 +544,27 @@ function processPlaneCrashes() {
     const velocity = entry.body.getLinearVelocity();
     const angle = entry.body.getAngle();
     const particles = [];
-    // Expansive visual burst only: it does not apply a blast force or damage nearby objects.
-    for (let i = 0; i < 42; i++) {
+    // A short dust puff is purely cosmetic: no blast force, heat, or structural damage.
+    for (let i = 0; i < 26; i++) {
       const direction = Math.random() * Math.PI * 2;
-      const smoke = i >= 21;
-      const speed = smoke ? 0.8 + Math.random() * 2.2 : 1.2 + Math.random() * 4.4;
+      const speed = 0.35 + Math.random() * 1.3;
       particles.push({
         x: position.x, y: position.y,
-        vx: Math.cos(direction) * speed + velocity.x * 0.05,
-        vy: Math.sin(direction) * speed + velocity.y * 0.05,
-        age: 0, life: smoke ? 1.1 + Math.random() * 1.1 : 0.24 + Math.random() * 0.38,
-        radius: smoke ? 0.08 + Math.random() * 0.13 : 0.035 + Math.random() * 0.065,
-        smoke
+        vx: Math.cos(direction) * speed + velocity.x * 0.025,
+        vy: Math.sin(direction) * speed + velocity.y * 0.025,
+        age: 0, life: 0.2 + Math.random() * 0.22,
+        radius: 0.045 + Math.random() * 0.07,
+        smoke: true
       });
     }
-    planeCrashEffects.push({ x: position.x, y: position.y, age: 0, flash: 0.2, particles, angle });
+    planeCrashEffects.push({ x: position.x, y: position.y, age: 0, flash: 0.16, particles, angle });
 
-    // The incident is represented as a contained fire on the aircraft wreck.
-    // It has no heat transfer, blast force, structure damage, or fire spread.
     entry.crashed = true;
-    entry.fireExtinguished = false;
+    entry.crashRemovalTimer = 0.35;
     entry.body.setLinearVelocity(V(velocity.x * 0.18, velocity.y * 0.18));
-    entry.body.setAngularVelocity(entry.body.getAngularVelocity() * 0.18);
+    entry.body.setAngularVelocity(0);
     entry.body.setAwake(true);
-    planeFireEffects.push({ entry, age: 0, life: 18, emitTimer: 0, particles: [] });
-    toast("Accidente aéreo · fuego y humo localizados en el avión");
+    toast("Colisión · aeronave retirada en 0,35 s");
   }
   updateCount();
 }
@@ -590,6 +585,27 @@ function updatePlaneCrashEffects(dt) {
   planeCrashEffects = planeCrashEffects.filter(effect =>
     effect.particles.some(particle => particle.age < particle.life)
   );
+
+  let removedPlanes = 0;
+  for (const entry of entries) {
+    if (entry.kind !== "plane" || !entry.crashed || entry.removed ||
+        !Number.isFinite(entry.crashRemovalTimer)) continue;
+    entry.crashRemovalTimer -= dt;
+    if (entry.crashRemovalTimer > 0) continue;
+    entry.removed = true;
+    if (entry.softBody) softMatter.removeBody(entry.softBody);
+    if (world && entry.body) world.destroyBody(entry.body);
+    if (entry.group) entry.group.parts = entry.group.parts.filter(part => part !== entry);
+    if (selected === entry) {
+      selected = null;
+      showSelection(null);
+    }
+    removedPlanes++;
+  }
+  if (removedPlanes) {
+    entries = entries.filter(entry => !entry.removed);
+    updateCount();
+  }
 
   for (const effect of planeFireEffects) {
     const entry = effect.entry;
@@ -636,12 +652,12 @@ function drawPlaneCrashEffects() {
       const progress = 1 - effect.flash / 0.2;
       ctx.save();
       ctx.globalAlpha = effect.flash / 0.2;
-      ctx.fillStyle = "#ffe6a0";
+      ctx.fillStyle = "#edf1f3";
       ctx.beginPath();
       ctx.arc(p.x, p.y, (0.2 + progress * 1.15) * view.scale, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = (1 - progress) * 0.72;
-      ctx.strokeStyle = "#ffb84f";
+      ctx.strokeStyle = "#9aa4aa";
       ctx.lineWidth = Math.max(2, view.scale * 0.055);
       ctx.beginPath();
       ctx.arc(p.x, p.y, (0.3 + progress * 1.65) * view.scale, 0, Math.PI * 2);
@@ -653,8 +669,8 @@ function drawPlaneCrashEffects() {
       if (fade <= 0) continue;
       const p = worldToScreen(particle.x, particle.y);
       ctx.save();
-      ctx.globalAlpha = fade * (particle.smoke ? 0.48 : 0.9);
-      ctx.fillStyle = particle.smoke ? "#62676b" : (particle.age < 0.12 ? "#ffd16b" : "#d97839");
+      ctx.globalAlpha = fade * 0.48;
+      ctx.fillStyle = "#62676b";
       ctx.beginPath();
       ctx.arc(p.x, p.y, Math.max(1, particle.radius * view.scale), 0, Math.PI * 2);
       ctx.fill();
