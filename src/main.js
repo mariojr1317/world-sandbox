@@ -288,7 +288,7 @@ function makeNPC(x = 1, y = 0.86) {
   });
   // Los pies y la cabeza se solapan un poco con el torso: no quedan piezas aisladas.
   body.createFixture(new P.Circle(V(0, -0.68), 0.18), {
-    density: 0.52, friction: 0.88, restitution: 0.01
+    density: 0.52, friction: 0.48, restitution: 0.01
   });
   body.createFixture(new P.Circle(V(0, 0.68), 0.18), {
     density: 0.32, friction: 0.55, restitution: 0.02
@@ -1330,7 +1330,9 @@ function driveNPC(entry, direction, speed = 0.9) {
   const velocity = body.getLinearVelocity();
   const mass = Math.max(0.1, body.getMass());
   const targetVelocity = clamp(direction, -1, 1) * speed;
-  const forceX = clamp((targetVelocity - velocity.x) * mass * 8.0, -mass * 18, mass * 18);
+  // La fuerza anterior no superaba la fricción estática de los pies:
+  // el objetivo de velocidad producía menos fuerza que la necesaria para arrancar.
+  const forceX = clamp((targetVelocity - velocity.x) * mass * 24, -mass * 36, mass * 36);
   body.applyForceToCenter(V(forceX, 0), true);
 }
 
