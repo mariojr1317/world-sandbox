@@ -1261,14 +1261,21 @@ if (randomCityButton) randomCityButton.addEventListener("click", () => {
     : "No hay capacidad disponible para más edificios");
 });
 const earthquakeDepthInput = document.querySelector("#earthquake-depth");
+const earthquakeDepthType = document.querySelector("#earthquake-depth-type");
 function updateEarthquakeDepthLabel() {
   if (!earthquakeDepthInput) return;
   const depth = Number(earthquakeDepthInput.value);
   const category = earthquakeDepthClass(depth);
   const output = document.querySelector("#earthquake-depth-value");
   if (output) output.textContent = depth + " km · " + category;
+  if (earthquakeDepthType) earthquakeDepthType.value = category;
 }
 if (earthquakeDepthInput) earthquakeDepthInput.addEventListener("input", updateEarthquakeDepthLabel);
+if (earthquakeDepthType) earthquakeDepthType.addEventListener("change", () => {
+  if (!earthquakeDepthInput) return;
+  earthquakeDepthInput.value = earthquakeDepthType.value === "superficial" ? 35 : earthquakeDepthType.value === "intermedio" ? 150 : 500;
+  updateEarthquakeDepthLabel();
+});
 updateEarthquakeDepthLabel();
 document.querySelector("#earthquake-btn").addEventListener("click", triggerEarthquake);
 document.querySelector("#tsunami-btn").addEventListener("click", triggerTsunami);
