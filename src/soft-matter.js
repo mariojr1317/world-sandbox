@@ -360,15 +360,16 @@
           const nodeMat = node.materialProps || body.materialProps;
           const falloff = 1 - distance / Math.max(0.001, radius);
 
-          // The concrete facade receives an independent visual surface-fire layer.
-          // It produces flames and smoke but does not weaken or heat the load-bearing
-          // concrete/steel nodes. This keeps environmental fire separate from impacts.
+          // Concrete does not burn, but a facade fire transfers heat into the
+          // structural mesh. The surface layer remains visual; node temperature
+          // and spring thermal damage are simulated separately.
           if (body.visual && body.visual.type === "building") {
             node.surfaceFireIntensity = Math.max(
               node.surfaceFireIntensity || 0,
               0.48 + falloff * 0.38
             );
             node.surfaceFireSpreadTimer = Math.min(node.surfaceFireSpreadTimer || 0.45, 0.45);
+            node.temp = Math.max(node.temp, 125 + falloff * 45);
             affected++;
             continue;
           }
@@ -498,6 +499,11 @@
         if (node.removed) continue;
         const nodeMat = node.materialProps || mat;
         let delta = (this.ambientTemperature - node.temp) * (env.waterSurfaceAt && node.wetness > 0.1 ? 0.08 : 0.012) * dt;
+        const surfaceFire = clamp(node.surfaceFireIntensity || 0, 0, 1);
+        if (surfaceFire > 0.01) {
+          // Sustained facade flames heat non-combustible structural material too.
+          node.temp += 24 * surfaceFire * dt;
+        }
         if (node.fireIntensity > 0.01) {
           node.burning = true;
           node.temp += 18 * node.fireIntensity * dt;
@@ -609,6 +615,19 @@
           // Dimensionless, game-calibrated member limits (not code-design material values).
           tensileLimit = (spring.reinforced ? 0.28 : 0.17) * weakening;
           compressionLimit = (spring.reinforced ? 0.30 : 0.20) * weakening;
+
+          // Thermal exposure progressively damages load-bearing connections. This
+          // continues after ignition while the structure retains stored heat.
+          // Reinforced members resist the same heat longer, but are not invulnerable.
+          if (averageTemp > 140) {
+            const heatStress = clamp((averageTemp - 140) / 360, 0, 1);
+            const thermalDamageRate = 0.085 * heatStress * (spring.reinforced ? 0.55 : 1);
+            spring.damage = clamp(
+              (spring.damage || 0) + dt * thermalDamageRate / Math.max(1, solverIterations),
+              0, 1
+            );
+          }
+
           const yieldLimit = spring.reinforced ? 0.085 : 0.05;
           if (strain > yieldLimit) {
             const overYield = strain / yieldLimit - 1;
