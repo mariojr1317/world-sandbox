@@ -304,7 +304,12 @@ function makeNPC(x = 1, y = 0.86) {
     aiState: "wandering", thought: "Explorando", thinkTimer: 1 + Math.random() * 2,
     targetBuilding: null, insideBuilding: null, floorLevel: 0, targetFloor: 0,
     health: 100, dead: false, airborne: false, fallPeakY: y,
-    maxDownwardSpeed: 0, smokeExposure: 0
+    maxDownwardSpeed: 0, smokeExposure: 0,
+    personality: ["sociable", "prudente", "curioso"][Math.floor(Math.random() * 3)],
+    mood: "tranquilo", stress: 0,
+    socialTimer: 1 + Math.random() * 3, speech: "", speechTimer: 0,
+    quakeEventRef: null, quakeBroadcastEventRef: null,
+    quakeResponse: null, safeTargetX: null, covering: false
   });
 }
 
@@ -759,9 +764,14 @@ function updateInspector() {
     const states = {
       wandering: "Explorando", approach: "Buscando entrada", inside: "Dentro del edificio",
       stairs: "Usando escaleras", leaving: "Saliendo", evacuating: "Evacuando",
-      flee: "Alejándose del peligro", falling: "Cayendo", dead: "Sin vida"
+      flee: "Alejándose del peligro", falling: "Cayendo", dead: "Sin vida",
+      covering: "Protegiéndose del terremoto", "seeking-safety": "Buscando una zona abierta",
+      safe: "En una zona segura"
     };
-    document.querySelector("#selection-detail").textContent = (selected.dead ? "Sin vida" : (states[selected.aiState] || "Decidiendo")) +
+    document.querySelector("#selection-detail").textContent =
+      (selected.dead ? "Sin vida" : (states[selected.aiState] || "Decidiendo")) +
+      " · Ánimo: " + (selected.mood || "tranquilo") +
+      " · Pensamiento: " + (selected.thought || "Decidiendo") +
       " · Salud: " + Math.round(selected.health) + "%";
   }
   state.className = moving ? "" : "good";
@@ -1083,6 +1093,22 @@ function drawEntry(entry) {
     ctx.moveTo(-w * 0.1, h * 0.18); ctx.lineTo(-w * 0.13, h * 0.49);
     ctx.moveTo(w * 0.1, h * 0.18); ctx.lineTo(w * 0.13, h * 0.49);
     ctx.stroke();
+    if (entry.speech && entry.speechTimer > 0 && !entry.dead) {
+      const bubbleText = entry.speech.length > 25 ? entry.speech.slice(0, 24) + "…" : entry.speech;
+      ctx.font = "10px system-ui, sans-serif";
+      const bubbleWidth = Math.min(154, Math.max(62, ctx.measureText(bubbleText).width + 16));
+      const bubbleY = -h * 0.72;
+      ctx.fillStyle = "rgba(250, 249, 239, 0.96)";
+      ctx.strokeStyle = "rgba(46, 65, 76, 0.72)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(-bubbleWidth * 0.5, bubbleY - 15, bubbleWidth, 21, 6);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#243744";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(bubbleText, 0, bubbleY - 4, bubbleWidth - 10);
+    }
   } else if (entry.kind === "landmark") {
     const facade = ctx.createLinearGradient(-w/2,0,w/2,0);
     facade.addColorStop(0,"#607987"); facade.addColorStop(0.5,"#d0dce0"); facade.addColorStop(1,"#718995");
@@ -1422,7 +1448,7 @@ function drawBlueImpactEffects() {
 function killNPC(entry, reason) {
   if (!entry || entry.dead || entry.removed) return;
   entry.dead = true;
-  addBlueImpactEffect(entry);
+  if (reason !== "derrumbe") addBlueImpactEffect(entry);
   entry.aiState = "dead";
   entry.thought = "Sin vida";
   entry.deathReason = reason;
@@ -1435,8 +1461,10 @@ function killNPC(entry, reason) {
   entry.body.setAngularDamping(0.18);
   if (selected === entry) updateInspector();
   toast(reason === "caída de gran altura"
-    ? "Una persona murió por el impacto de una caída · efecto no gráfico"
-    : "Una persona murió por exposición al humo · efecto no gráfico");
+    ? "Una persona murió por una caída · efecto no gráfico"
+    : reason === "derrumbe"
+      ? "Una persona quedó atrapada en un derrumbe · efecto no gráfico"
+      : "Una persona murió por exposición al humo · efecto no gráfico");
 }
 
 function buildingFloorIntact(group, level) {
@@ -1513,6 +1541,93 @@ function driveNPC(entry, direction, speed = 0.9) {
   body.applyForceToCenter(V(forceX, 0), true);
 }
 
+function findSafeShelterX(originX) {
+  const candidates = [originX];
+  for (let step = 1; step <= 12; step++) {
+    candidates.push(originX - step * 2.8, originX + step * 2.8);
+  }
+  let safest = originX;
+  let bestClearance = -Infinity;
+  let nearestSafe = null;
+  let nearestSafeDistance = Infinity;
+  for (const x of candidates) {
+    let clearance = Infinity;
+    for (const group of buildingGroups) {
+      if (!group || !group.structure || group.structure.removed) continue;
+      clearance = Math.min(clearance, Math.abs(x - group.centerX) - group.width * 0.5);
+    }
+    if (!Number.isFinite(clearance)) clearance = 99;
+    if (clearance > bestClearance) {
+      bestClearance = clearance;
+      safest = x;
+    }
+    if (clearance >= 2.8 && Math.abs(x - originX) < nearestSafeDistance) {
+      nearestSafe = x;
+      nearestSafeDistance = Math.abs(x - originX);
+    }
+  }
+  return nearestSafe === null ? safest : nearestSafe;
+}
+
+function giveEarthquakeAlert(entry, event, announce = true) {
+  if (!entry || entry.dead || entry.removed || entry.quakeEventRef === event) return;
+  entry.quakeEventRef = event;
+  entry.quakeBroadcastEventRef = null;
+  entry.stress = Math.max(entry.stress || 0, 0.95);
+  entry.mood = "asustado";
+  entry.speech = announce ? "¡Terremoto! ¡Protégete!" : "¡Busca un lugar seguro!";
+  entry.speechTimer = 2.7;
+  if (entry.insideBuilding) {
+    entry.quakeResponse = "cover";
+    entry.covering = true;
+    entry.aiState = "covering";
+    entry.thought = "Se protege durante el temblor";
+  } else {
+    entry.quakeResponse = "seek";
+    entry.covering = false;
+    entry.safeTargetX = findSafeShelterX(entry.body.getPosition().x);
+    entry.aiState = "seeking-safety";
+    entry.thought = "Busca un espacio abierto";
+  }
+}
+
+function updateNPCCommunications(dt) {
+  const people = entries.filter(entry => entry.kind === "npc" && !entry.dead && !entry.removed);
+  for (const entry of people) {
+    entry.speechTimer = Math.max(0, (entry.speechTimer || 0) - dt);
+    if (entry.speechTimer <= 0) entry.speech = "";
+    if (!entry.quakeResponse) {
+      entry.stress = Math.max(0, (entry.stress || 0) - dt * 0.08);
+      if (entry.stress < 0.08 && entry.mood === "asustado") entry.mood = "tranquilo";
+    }
+    entry.socialTimer = (entry.socialTimer || 0) - dt;
+    if (entry.socialTimer > 0 || entry.stress > 0.35 || entry.quakeResponse === "seek" || entry.quakeResponse === "cover") continue;
+
+    const position = entry.body.getPosition();
+    let partner = null;
+    let nearest = 4.8;
+    for (const other of people) {
+      if (other === entry || other.dead || other.removed || other.stress > 0.35) continue;
+      const p = other.body.getPosition();
+      const distance = Math.hypot(p.x - position.x, p.y - position.y);
+      if (distance < nearest) { nearest = distance; partner = other; }
+    }
+    entry.socialTimer = 2.5 + Math.random() * 3.5;
+    if (!partner) continue;
+
+    const greetings = ["¡Hola!", "¿Todo bien?", "¡Qué día!", "¿Vienes conmigo?"];
+    const replies = ["¡Hola!", "Sí, todo bien.", "Vamos juntos.", "De acuerdo."];
+    entry.speech = greetings[Math.floor(Math.random() * greetings.length)];
+    entry.speechTimer = 2.2;
+    entry.thought = "Conversando con otra persona";
+    partner.speech = replies[Math.floor(Math.random() * replies.length)];
+    partner.speechTimer = 2.2;
+    partner.socialTimer = Math.max(partner.socialTimer || 0, 2.8);
+    partner.thought = "Respondiendo a otra persona";
+    entry.mood = partner.mood = "sociable";
+  }
+}
+
 function leaveBuilding(entry, group, flee = false) {
   entry.insideBuilding = null;
   entry.targetBuilding = null;
@@ -1525,11 +1640,34 @@ function leaveBuilding(entry, group, flee = false) {
 }
 
 function updateNPCs(dt) {
+  updateNPCCommunications(dt);
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
     const body = entry.body;
     let position = body.getPosition();
     let velocity = body.getLinearVelocity();
+
+    // Los NPC detectan el movimiento local del suelo y se avisan entre vecinos.
+    const currentQuake = earthquakeEvent;
+    if (currentQuake) {
+      const localMotion = sampleEarthquakeMotion(currentQuake, position.x);
+      const shakeLevel = Math.hypot(localMotion.ax || 0, localMotion.ay || 0);
+      if (shakeLevel > 0.38 && entry.quakeEventRef !== currentQuake) {
+        giveEarthquakeAlert(entry, currentQuake, true);
+      }
+    }
+    if (entry.quakeEventRef && currentQuake === entry.quakeEventRef &&
+        entry.quakeBroadcastEventRef !== currentQuake) {
+      entry.quakeBroadcastEventRef = currentQuake;
+      for (const neighbor of entries) {
+        if (neighbor === entry || neighbor.kind !== "npc" || neighbor.dead || neighbor.removed ||
+            neighbor.quakeEventRef === currentQuake) continue;
+        const p = neighbor.body.getPosition();
+        if (Math.hypot(p.x - position.x, p.y - position.y) < 6.2) {
+          giveEarthquakeAlert(neighbor, currentQuake, false);
+        }
+      }
+    }
 
     // Seguimiento de caída continuo, también en interiores.
     if (velocity.y < -0.2 || entry.airborne) {
@@ -1586,6 +1724,49 @@ function updateNPCs(dt) {
     }
 
     const group = entry.insideBuilding;
+    const quakeStillActive = !!(entry.quakeEventRef && earthquakeEvent === entry.quakeEventRef);
+    if (entry.quakeResponse === "cover" && !quakeStillActive) {
+      entry.covering = false;
+      entry.quakeResponse = "post";
+      if (group && group.structure && !group.structure.removed) {
+        entry.aiState = "evacuating";
+        entry.thought = "Sale con cuidado después del temblor";
+      }
+    }
+    if (entry.quakeResponse === "cover" && quakeStillActive) {
+      entry.covering = true;
+      const v = body.getLinearVelocity();
+      body.applyForceToCenter(V(-v.x * body.getMass() * 4, -v.y * body.getMass() * 2), true);
+      entry.aiState = "covering";
+      entry.thought = "Se protege hasta que termine el temblor";
+      balanceNPC(entry);
+      continue;
+    }
+    if (entry.quakeResponse === "seek" && !group) {
+      const targetX = Number.isFinite(entry.safeTargetX) ? entry.safeTargetX : position.x;
+      const dx = targetX - position.x;
+      if (Math.abs(dx) < 0.55) {
+        entry.quakeResponse = "safe";
+        entry.aiState = "safe";
+        entry.covering = false;
+        entry.thought = "Está en un espacio abierto";
+        entry.speech = "Aquí estamos a salvo.";
+        entry.speechTimer = 2.5;
+      } else {
+        entry.aiState = "seeking-safety";
+        entry.thought = "Busca un espacio abierto";
+        driveNPC(entry, Math.sign(dx), 1.15);
+      }
+      balanceNPC(entry);
+      continue;
+    }
+    if (entry.quakeResponse === "safe") {
+      entry.aiState = "safe";
+      entry.thought = "Permanece en un espacio abierto";
+      balanceNPC(entry);
+      continue;
+    }
+
     if (group && group.structure && !group.structure.removed) {
       const door = group.structure.visual.doorway;
       entry.thinkTimer -= dt;
@@ -1743,6 +1924,35 @@ function updateNPCs(dt) {
     }
     driveNPC(entry, entry.walkDirection, 0.82);
     balanceNPC(entry);
+  }
+}
+
+function processNPCBuildingCollapseImpacts() {
+  if (activeWorld !== "city") return;
+  const people = entries.filter(entry => entry.kind === "npc" && !entry.dead && !entry.removed);
+  for (const person of people) {
+    const p = person.body.getPosition();
+    const footY = p.y - 0.72;
+    const headY = p.y + 0.82;
+    let hitByFallingStructure = false;
+
+    for (const group of buildingGroups) {
+      const structure = group && group.structure;
+      if (!structure || structure.removed) continue;
+      let fallingNodes = 0;
+      let fastestDownward = 0;
+      for (const node of structure.nodes) {
+        if (!node || node.removed || !node.debris || node.vy > -1.45) continue;
+        if (Math.abs(node.x - p.x) > 0.9 || node.y < footY - 0.2 || node.y > headY + 0.25) continue;
+        fallingNodes++;
+        fastestDownward = Math.max(fastestDownward, -node.vy);
+      }
+      if (fallingNodes >= 2 && fastestDownward >= 1.8) {
+        hitByFallingStructure = true;
+        break;
+      }
+    }
+    if (hitByFallingStructure) killNPC(person, "derrumbe");
   }
 }
 
@@ -1907,6 +2117,7 @@ function frame(time) {
         syncSoftStructures();
         syncBuildingPhysics(1 / 60);
       }
+      processNPCBuildingCollapseImpacts();
       updateFireEffects(1 / 60);
       if (particleWorld) particleWorld.step(1 / 60, entries.concat(softMatter ? softMatter.getCollisionProxies() : []), {
         groundY: activeWorld === "ocean" ? -8 : 0,
