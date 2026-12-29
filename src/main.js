@@ -545,20 +545,21 @@ function processPlaneCrashes() {
     const velocity = entry.body.getLinearVelocity();
     const angle = entry.body.getAngle();
     const particles = [];
-    for (let i = 0; i < 24; i++) {
+    // Expansive visual burst only: it does not apply a blast force or damage nearby objects.
+    for (let i = 0; i < 42; i++) {
       const direction = Math.random() * Math.PI * 2;
-      const speed = 0.6 + Math.random() * 2.8;
-      const smoke = i >= 12;
+      const smoke = i >= 21;
+      const speed = smoke ? 0.8 + Math.random() * 2.2 : 1.2 + Math.random() * 4.4;
       particles.push({
         x: position.x, y: position.y,
         vx: Math.cos(direction) * speed + velocity.x * 0.05,
         vy: Math.sin(direction) * speed + velocity.y * 0.05,
-        age: 0, life: smoke ? 0.9 + Math.random() * 0.8 : 0.18 + Math.random() * 0.28,
-        radius: smoke ? 0.06 + Math.random() * 0.11 : 0.025 + Math.random() * 0.045,
+        age: 0, life: smoke ? 1.1 + Math.random() * 1.1 : 0.24 + Math.random() * 0.38,
+        radius: smoke ? 0.08 + Math.random() * 0.13 : 0.035 + Math.random() * 0.065,
         smoke
       });
     }
-    planeCrashEffects.push({ x: position.x, y: position.y, age: 0, flash: 0.1, particles, angle });
+    planeCrashEffects.push({ x: position.x, y: position.y, age: 0, flash: 0.2, particles, angle });
 
     // The incident is represented as a contained fire on the aircraft wreck.
     // It has no heat transfer, blast force, structure damage, or fire spread.
@@ -632,12 +633,19 @@ function drawPlaneCrashEffects() {
   for (const effect of planeCrashEffects) {
     if (effect.flash > 0) {
       const p = worldToScreen(effect.x, effect.y);
+      const progress = 1 - effect.flash / 0.2;
       ctx.save();
-      ctx.globalAlpha = effect.flash / 0.13;
+      ctx.globalAlpha = effect.flash / 0.2;
       ctx.fillStyle = "#ffe6a0";
       ctx.beginPath();
-      ctx.arc(p.x, p.y, (0.16 + (0.13 - effect.flash) * 1.5) * view.scale, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, (0.2 + progress * 1.15) * view.scale, 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = (1 - progress) * 0.72;
+      ctx.strokeStyle = "#ffb84f";
+      ctx.lineWidth = Math.max(2, view.scale * 0.055);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, (0.3 + progress * 1.65) * view.scale, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
     for (const particle of effect.particles) {
