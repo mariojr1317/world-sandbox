@@ -98,13 +98,13 @@ function makeGround(y) {
   body.createFixture(new P.Box(100, 0.5), { friction: 0.85 });
 }
 
-function makeBuilding(x = 8.5, floors = 7, columns = 6) {
+function makeBuilding(x = 8.5, floors = 7, columns = 6, widthScale = 1) {
   const spacing = 0.76;
   const floorHeight = 2.8;
-  const width = (columns + 1) * spacing;
+  const width = (columns + 1) * spacing * widthScale;
   const height = floors * floorHeight;
   const centerX = x + width * 0.5;
-  const structure = softMatter.createBuildingStructure(centerX, 0, columns, floors);
+  const structure = softMatter.createBuildingStructure(centerX, 0, columns, floors, widthScale);
   if (!structure) {
     toast("Límite de estructuras alcanzado");
     return { label: "Edificio", parts: [], x, floors, columns, structure: null };
@@ -342,11 +342,12 @@ function addTwinTowersLandmark() {
   // Dos rascacielos ficticios construidos con la malla estructural destructible habitual.
   // No recrean un edificio real ni un suceso histórico.
   const towers = [
-    { x: 29, floors: 21, columns: 2, label: "Torre Norte" },
-    { x: 32.2, floors: 21, columns: 2, label: "Torre Sur" }
+    // Torres de 21 plantas con base más ancha y una malla interior reforzada.
+    { x: 24, floors: 21, columns: 6, widthScale: 1.65, label: "Torre Norte" },
+    { x: 34.5, floors: 21, columns: 6, widthScale: 1.65, label: "Torre Sur" }
   ];
   for (const tower of towers) {
-    const group = makeBuilding(tower.x, tower.floors, tower.columns);
+    const group = makeBuilding(tower.x, tower.floors, tower.columns, tower.widthScale || 1);
     if (!group || !group.parts.length || !group.structure) continue;
     group.label = tower.label;
     for (const entry of group.parts) {
@@ -2068,7 +2069,7 @@ window.WorldSandboxEditor = {
   createDesign(design) {
     if (!design || !["building", "ship"].includes(design.type)) throw new Error("Tipo de diseño no válido");
     if (design.type === "building") {
-      const floors = clamp(Number(design.floors) || 5, 2, 21), columns = clamp(Number(design.columns) || 5, 2, 8);
+      const floors = clamp(Number(design.floors) || 5, 2, 21), columns = clamp(Number(design.columns) || 5, 2, 10);
       const group = makeBuilding(view.x, floors, columns);
       if (!group || !group.structure) throw new Error("No se pudo crear el edificio");
       selected = group.parts[0]; showSelection(selected); return { type: "building", floors, columns };
