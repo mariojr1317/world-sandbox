@@ -1693,12 +1693,25 @@ function updateNPCs(dt) {
 }
 
 function updateFireEffects(dt) {
+  const groupByStructure = new Map();
   for (const group of buildingGroups) {
-    if (!group.structure || group.structure.removed) { group.fireLevel = 0; continue; }
+    if (group.structure) groupByStructure.set(group.structure, group);
+  }
+
+  // Incendios ambientales: procesa todas las mallas, incluidos barcos de madera,
+  // no solo los edificios. La propagación de materiales se calcula en soft-matter.js.
+  const structures = softMatter ? softMatter.bodies : [];
+  for (const structure of structures) {
+    if (!structure || structure.removed) continue;
     let active = 0;
-    for (const node of group.structure.nodes) {
+
+    for (const node of structure.nodes) {
+      if (node.removed) continue;
       let surfaceIntensity = node.surfaceFireIntensity || 0;
-      if (surfaceIntensity > 0) {
+
+      // La capa superficial de la fachada es un efecto visual de edificios;
+      // los incendios materiales de barcos y otras mallas usan fireIntensity.
+      if (structure.visual && structure.visual.type === "building" && surfaceIntensity > 0) {
         surfaceIntensity = Math.max(0, surfaceIntensity - dt * 0.018);
         node.surfaceFireIntensity = surfaceIntensity;
         if (surfaceIntensity > 0.12) {
@@ -1718,11 +1731,12 @@ function updateFireEffects(dt) {
           }
         }
       }
+
       const intensity = Math.max(node.fireIntensity || 0, surfaceIntensity);
       if (intensity <= 0.03) continue;
       active++;
       node.fireSmokeTimer -= dt;
-      if (node.fireSmokeTimer <= 0 && fireSmokeParticles.length < 360) {
+      if (node.fireSmokeTimer <= 0 && fireSmokeParticles.length < 480) {
         const air = atmosphere ? atmosphere.windAt(node.x, node.y) : { x: 0, y: 0 };
         fireSmokeParticles.push({
           x: node.x + (Math.random() - 0.5) * 0.16,
@@ -1735,8 +1749,15 @@ function updateFireEffects(dt) {
         node.fireSmokeTimer = 0.22 + Math.random() * 0.35;
       }
     }
-    group.fireLevel = clamp(active / 7, 0, 1);
+
+    const group = groupByStructure.get(structure);
+    if (group) group.fireLevel = clamp(active / 7, 0, 1);
   }
+
+  for (const group of buildingGroups) {
+    if (!group.structure || group.structure.removed) group.fireLevel = 0;
+  }
+
   for (const smoke of fireSmokeParticles) {
     smoke.age += dt;
     const air = atmosphere ? atmosphere.windAt(smoke.x, smoke.y) : { x: 0, y: 0 };
@@ -1748,7 +1769,6 @@ function updateFireEffects(dt) {
   }
   fireSmokeParticles = fireSmokeParticles.filter(smoke => smoke.age < smoke.life);
 }
-
 function drawFireEffects(time) {
   for (const smoke of fireSmokeParticles) {
     const fade = Math.max(0, 1 - smoke.age / smoke.life);
@@ -1759,10 +1779,14 @@ function drawFireEffects(time) {
     ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(2, smoke.radius * view.scale), 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
+
   const flicker = 0.82 + Math.sin(time * 0.018) * 0.12;
-  for (const group of buildingGroups) {
-    if (!group.structure || group.structure.removed) continue;
-    for (const node of group.structure.nodes) {
+  const structures = softMatter ? softMatter.bodies : [];
+  // Dibuja los incendios ambientales en cualquier malla; esto incluye cascos
+  // combustibles de madera y fachadas de edificios.
+  for (const structure of structures) {
+    if (!structure || structure.removed) continue;
+    for (const node of structure.nodes) {
       const intensity = Math.max(node.fireIntensity || 0, node.surfaceFireIntensity || 0);
       if (intensity <= 0.12) continue;
       const p = worldToScreen(node.x, node.y);
@@ -1777,7 +1801,6 @@ function drawFireEffects(time) {
     }
   }
 }
-
 function applyBuoyancy() {
   if (activeWorld === "ocean" && ocean) ocean.step(entries, 1 / 60);
 }
