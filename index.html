@@ -44,7 +44,8 @@
         <button class="tool spawn" data-object="plane"><span>✈</span> Avión</button>
         <button class="tool spawn" data-object="ship"><span>▱</span> Barco</button>
         <button class="tool spawn" data-object="crate"><span>□</span> Caja física</button>
-        <button class="tool spawn" data-object="npc"><span>♟</span> Persona</button>
+        <button class="tool spawn" data-object="npc"><span>♟</span> Persona · escala humana</button>
+        <p class="hint">NPC de 1,72 m; puertas de 0,92 × 2,05 m y plantas de 2,8 m.</p>
         <button class="tool spawn" data-object="soft"><span>⌘</span> Malla de resortes</button>
         <div class="separator"></div><div class="panel-heading">EDITOR Y COMUNIDAD</div>
         <label class="setting-label" for="design-type">Diseño</label><select id="design-type" class="sea-select"><option value="building">Edificio</option><option value="ship">Barco</option></select>
@@ -72,6 +73,7 @@
         <div class="panel-heading">HERRAMIENTAS DE MATERIA</div>
         <button class="tool matter-tool" data-matter-tool="cut"><span>╳</span> Romper conexiones</button>
         <button class="tool matter-tool" data-matter-tool="heat"><span>♨</span> Aplicar calor</button>
+        <button class="tool matter-tool" data-matter-tool="fire"><span>🔥</span> Incendiar edificio</button>
         <button class="tool matter-tool" data-matter-tool="pin"><span>⌖</span> Fijar / soltar nodo</button>
         <label class="setting-label" for="heat-temperature">Temperatura <output id="heat-value">450 °C</output></label>
         <input id="heat-temperature" type="range" min="20" max="900" step="10" value="450">
