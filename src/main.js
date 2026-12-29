@@ -121,7 +121,119 @@ function makeBuilding(x = 8.5, floors = 7, columns = 6) {
   });
   group.parts.push(entry);
   buildingGroups.push(group);
+  createBuildingPhysics(group);
   return group;
+}
+
+function createBuildingPhysics(group) {
+  const structure = group.structure;
+  const visual = structure && structure.visual;
+  if (!visual) return;
+  group.physicsFloors = [];
+  group.physicsRamps = [];
+  const floorHeight = group.floorHeight;
+  const halfWidth = Math.max(0.65, group.width * 0.46);
+
+  // Suelos físicos reales. Su posición sigue las filas de nodos del edificio.
+  for (let level = 1; level < group.floors; level++) {
+    const row = visual.foundationRows + level * 2;
+    if (row >= structure.rows) continue;
+    const body = world.createKinematicBody({ position: V(group.centerX, level * floorHeight) });
+    body.setUserData({ kind: "buildingFloor", group, floorLevel: level });
+    const fixture = body.createFixture(new P.Box(halfWidth, 0.075), {
+      friction: 0.86, restitution: 0
+    });
+    group.physicsFloors.push({
+      body, fixture, row, level, lastX: group.centerX,
+      lastY: level * floorHeight, lastAngle: 0, active: true
+    });
+  }
+
+  // Rampas transitables entre plantas. La alternancia crea un recorrido en zigzag.
+  const run = Math.max(2.2, group.width - 0.42);
+  const rise = floorHeight - 0.18;
+  const length = Math.hypot(run, rise);
+  for (let level = 0; level < group.floors - 1; level++) {
+    const direction = level % 2 === 0 ? 1 : -1;
+    const lowerX = direction > 0 ? group.x + 0.22 : group.x + group.width - 0.22;
+    const upperX = direction > 0 ? group.x + group.width - 0.22 : group.x + 0.22;
+    const lowerY = level * floorHeight + 0.12;
+    const upperY = (level + 1) * floorHeight - 0.06;
+    const centerX = (lowerX + upperX) * 0.5;
+    const centerY = (lowerY + upperY) * 0.5;
+    const angle = Math.atan2(upperY - lowerY, upperX - lowerX);
+    const body = world.createKinematicBody({ position: V(centerX, centerY), angle });
+    body.setUserData({ kind: "buildingStair", group, fromFloor: level, toFloor: level + 1 });
+    const fixture = body.createFixture(new P.Box(length * 0.5, 0.105), {
+      friction: 0.92, restitution: 0
+    });
+    group.physicsRamps.push({
+      body, fixture, level, direction, lowerX, upperX, lowerY, upperY,
+      lastX: centerX, lastY: centerY, lastAngle: angle, active: true
+    });
+  }
+}
+
+function syncBuildingPhysics(dt = 1 / 60) {
+  for (const group of buildingGroups) {
+    const structure = group.structure;
+    if (!structure || structure.removed) {
+      for (const part of [...(group.physicsFloors || []), ...(group.physicsRamps || [])]) {
+        if (part.active) {
+          part.fixture.setSensor(true);
+          part.active = false;
+        }
+      }
+      continue;
+    }
+    const visual = structure.visual;
+    const grid = structure.grid;
+    const leftCol = 0, rightCol = structure.cols - 1;
+
+    for (const part of group.physicsFloors || []) {
+      const left = grid[part.row] && grid[part.row][leftCol];
+      const right = grid[part.row] && grid[part.row][rightCol];
+      if (!left || !right) {
+        part.fixture.setSensor(true);
+        part.active = false;
+        continue;
+      }
+      const x = (left.x + right.x) * 0.5;
+      const y = (left.y + right.y) * 0.5;
+      const angle = Math.atan2(right.y - left.y, right.x - left.x);
+      part.body.setLinearVelocity(V((x - part.lastX) / dt, (y - part.lastY) / dt));
+      part.body.setAngularVelocity((angle - part.lastAngle) / dt);
+      part.body.setTransform(V(x, y), angle);
+      part.lastX = x; part.lastY = y; part.lastAngle = angle;
+      const intact = buildingFloorIntact(group, part.level);
+      part.fixture.setSensor(!intact);
+      part.active = intact;
+    }
+
+    for (const part of group.physicsRamps || []) {
+      const lowRow = visual.foundationRows + part.level * 2;
+      const highRow = visual.foundationRows + (part.level + 1) * 2;
+      const lowCol = part.direction > 0 ? leftCol : rightCol;
+      const highCol = part.direction > 0 ? rightCol : leftCol;
+      const lower = grid[lowRow] && grid[lowRow][lowCol];
+      const upper = grid[highRow] && grid[highRow][highCol];
+      if (!lower || !upper) {
+        part.fixture.setSensor(true);
+        part.active = false;
+        continue;
+      }
+      const x = (lower.x + upper.x) * 0.5;
+      const y = (lower.y + upper.y) * 0.5;
+      const angle = Math.atan2(upper.y - lower.y, upper.x - lower.x);
+      part.body.setLinearVelocity(V((x - part.lastX) / dt, (y - part.lastY) / dt));
+      part.body.setAngularVelocity((angle - part.lastAngle) / dt);
+      part.body.setTransform(V(x, y), angle);
+      part.lastX = x; part.lastY = y; part.lastAngle = angle;
+      const intact = buildingFloorIntact(group, part.level + 1);
+      part.fixture.setSensor(!intact);
+      part.active = intact;
+    }
+  }
 }
 
 function makePlane(x = -10, y = 7.5) {
@@ -159,9 +271,20 @@ function makeCrate(x = 0, y = 9) {
 
 function makeNPC(x = 1, y = 0.86) {
   // Escala aproximada en metros: altura humana 1,72 m y anchura 0,46 m.
-  const body = world.createDynamicBody({ position: V(x, y), fixedRotation: true, linearDamping: 2.2 });
-  body.createFixture(new P.Box(0.21, 0.71, V(0, -0.15)), { density: 0.72, friction: 0.62 });
-  body.createFixture(new P.Circle(V(0, 0.69), 0.17), { density: 0.42, friction: 0.4 });
+  const body = world.createDynamicBody({
+    position: V(x, y),
+    fixedRotation: false,
+    linearDamping: 0.12,
+    angularDamping: 0.35,
+    allowSleep: true
+  });
+  // Un único cuerpo dinámico con torso, cabeza y zona de apoyo; puede caer y girar.
+  body.createFixture(new P.Box(0.19, 0.57, V(0, -0.15)), {
+    density: 0.78, friction: 0.82, restitution: 0.02
+  });
+  body.createFixture(new P.Circle(V(0, 0.69), 0.17), {
+    density: 0.32, friction: 0.55, restitution: 0.02
+  });
   const direction = Math.random() < 0.5 ? -1 : 1;
   return addEntry(body, {
     kind: "npc", label: "Persona", color: "#e6b77d", width: 0.46, height: 1.72,
@@ -282,8 +405,10 @@ function switchWorld(type) {
 
     // Se captura la velocidad al comenzar el contacto, antes del solver de colisiones.
     const npc = a && a.kind === "npc" ? a : b && b.kind === "npc" ? b : null;
-    const ground = a && a.kind === "ground" ? a : b && b.kind === "ground" ? b : null;
-    if (npc && ground && !npc.dead && !npc.removed) {
+    const support = [a, b].find(item =>
+      item && (item.kind === "ground" || item.kind === "buildingFloor")
+    );
+    if (npc && support && !npc.dead && !npc.removed) {
       const velocity = npc.body.getLinearVelocity();
       const position = npc.body.getPosition();
       pendingNPCImpacts.push({
@@ -379,11 +504,11 @@ function processNPCImpacts() {
   pendingNPCImpacts = [];
   for (const impact of impacts) {
     const entry = impact.entry;
-    if (!entry || entry.removed || entry.dead || entry.insideBuilding) continue;
+    if (!entry || entry.removed || entry.dead) continue;
     const peakY = Math.max(impact.peakY, entry.fallPeakY || impact.peakY);
     const drop = peakY - impact.impactY;
     const impactSpeed = Math.max(impact.impactSpeed, entry.maxDownwardSpeed || 0);
-    if (drop >= 3.0 && impactSpeed >= 5.5) {
+    if (drop >= 2.8 && impactSpeed >= 5.0) {
       killNPC(entry, "caída de gran altura");
     } else {
       entry.airborne = false;
@@ -836,27 +961,22 @@ function drawEntry(entry) {
       }
     }
   } else if (entry.kind === "npc") {
-    if (entry.dead) {
-      // Silueta tumbada: consecuencia visible, sin sangre ni lesiones gráficas.
-      ctx.save(); ctx.rotate(Math.PI / 2);
-      ctx.fillStyle = "#59656b";
-      ctx.beginPath(); ctx.roundRect(-h * 0.31, -w * 0.17, h * 0.62, w * 0.34, w * 0.12); ctx.fill();
-      ctx.fillStyle = "#8c9699";
-      ctx.beginPath(); ctx.arc(-h * 0.39, 0, w * 0.17, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    } else {
-      ctx.fillStyle = "#354b5e";
-      ctx.beginPath(); ctx.roundRect(-w * 0.22, -h * 0.23, w * 0.44, h * 0.43, w * 0.09); ctx.fill();
-      ctx.fillStyle = "#e8b985";
-      ctx.beginPath(); ctx.arc(0, -h * 0.37, w * 0.18, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#263a4c"; ctx.lineWidth = Math.max(1.5, w * 0.12);
-      ctx.beginPath();
-      ctx.moveTo(-w * 0.19, -h * 0.12); ctx.lineTo(-w * 0.31, h * 0.13);
-      ctx.moveTo(w * 0.19, -h * 0.12); ctx.lineTo(w * 0.31, h * 0.13);
-      ctx.moveTo(-w * 0.1, h * 0.18); ctx.lineTo(-w * 0.13, h * 0.49);
-      ctx.moveTo(w * 0.1, h * 0.18); ctx.lineTo(w * 0.13, h * 0.49);
-      ctx.stroke();
-    }
+    const bodyColor = entry.dead ? "#4b555a" : "#354b5e";
+    const skinColor = entry.dead ? "#747e82" : "#e8b985";
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.22, -h * 0.23, w * 0.44, h * 0.43, w * 0.09);
+    ctx.fill();
+    ctx.fillStyle = skinColor;
+    ctx.beginPath(); ctx.arc(0, -h * 0.37, w * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = entry.dead ? "#4b555a" : "#263a4c";
+    ctx.lineWidth = Math.max(1.5, w * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.19, -h * 0.12); ctx.lineTo(-w * 0.31, h * 0.13);
+    ctx.moveTo(w * 0.19, -h * 0.12); ctx.lineTo(w * 0.31, h * 0.13);
+    ctx.moveTo(-w * 0.1, h * 0.18); ctx.lineTo(-w * 0.13, h * 0.49);
+    ctx.moveTo(w * 0.1, h * 0.18); ctx.lineTo(w * 0.13, h * 0.49);
+    ctx.stroke();
   } else if (entry.kind === "landmark") {
     const facade = ctx.createLinearGradient(-w/2,0,w/2,0);
     facade.addColorStop(0,"#607987"); facade.addColorStop(0.5,"#d0dce0"); facade.addColorStop(1,"#718995");
@@ -1073,10 +1193,10 @@ function killNPC(entry, reason) {
   entry.health = 0;
   entry.insideBuilding = null;
   entry.targetBuilding = null;
-  entry.body.setGravityScale(0);
-  entry.body.setLinearVelocity(V(0, 0));
-  entry.body.setAngularVelocity(0);
-  entry.body.setType("static");
+  // Sigue siendo un cuerpo dinámico: conserva inercia, gravedad y colisiones.
+  // Solo se detiene la IA; no se convierte en estático ni se congela su posición.
+  entry.body.setLinearDamping(0.12);
+  entry.body.setAngularDamping(0.18);
   if (selected === entry) updateInspector();
   toast(reason === "caída de gran altura"
     ? "Una persona murió por el impacto de una caída · efecto no gráfico"
@@ -1086,80 +1206,68 @@ function killNPC(entry, reason) {
 function buildingFloorIntact(group, level) {
   if (!group || !group.structure || group.structure.removed) return false;
   const structure = group.structure;
-  const row = Math.min(structure.rows - 2, (structure.visual.foundationRows || 0) + Math.max(0, level) * 2);
+  const row = Math.min(structure.rows - 2,
+    (structure.visual.foundationRows || 0) + Math.max(0, level) * 2);
   const beams = structure.springs.filter(spring =>
     spring.kind === "structural" && spring.a.row === row && spring.b.row === row
   );
   if (!beams.length) return true;
-  return beams.filter(spring => spring.broken).length / beams.length < 0.55;
+  return beams.filter(spring => spring.broken).length / beams.length < 0.45;
+}
+
+function driveNPC(entry, direction, speed = 0.9) {
+  if (!entry || entry.dead || !entry.body || !entry.body.isDynamic()) return;
+  const body = entry.body;
+  const velocity = body.getLinearVelocity();
+  const mass = Math.max(0.1, body.getMass());
+  const targetVelocity = clamp(direction, -1, 1) * speed;
+  const forceX = clamp((targetVelocity - velocity.x) * mass * 5.5, -mass * 12, mass * 12);
+  body.applyForceToCenter(V(forceX, 0), true);
 }
 
 function leaveBuilding(entry, group, flee = false) {
-  const door = group.structure.visual.doorway;
-  const direction = entry.exitDirection || entry.walkDirection || 1;
   entry.insideBuilding = null;
   entry.targetBuilding = null;
   entry.floorLevel = 0;
   entry.aiState = flee ? "flee" : "wandering";
   entry.thought = flee ? "Alejándose del peligro" : "Volviendo a explorar";
   entry.thinkTimer = flee ? 2.8 : 1.5;
-  entry.body.setGravityScale(1);
-  entry.body.setTransform(V(door.x + direction * 0.58, door.baseY + entry.height * 0.5), 0);
-  entry.body.setLinearVelocity(V(direction * (flee ? 1.25 : 0.75), 0));
-  entry.walkDirection = direction;
+  // No teletransportar: sale por el hueco y conserva la velocidad real.
+  entry.walkDirection = entry.exitDirection || entry.walkDirection || 1;
 }
 
 function updateNPCs(dt) {
-  const groundY = activeWorld === "ocean" ? -8 : 0;
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
     const body = entry.body;
     let position = body.getPosition();
     let velocity = body.getLinearVelocity();
 
-    // Registrar la trayectoria de caída antes de que el contacto reduzca la velocidad.
-    if (activeWorld === "city" && !entry.insideBuilding) {
-      const feet = position.y - entry.height * 0.5;
-      const grounded = feet <= groundY + 0.16 && Math.abs(velocity.y) < 1.25;
-      if (!grounded && position.y > groundY + 2.2 && (velocity.y < -0.25 || entry.airborne)) {
-        if (!entry.airborne) {
-          entry.airborne = true;
-          entry.fallPeakY = position.y;
-          entry.maxDownwardSpeed = 0;
-        }
-        entry.fallPeakY = Math.max(entry.fallPeakY, position.y);
-        entry.maxDownwardSpeed = Math.max(entry.maxDownwardSpeed, -velocity.y);
-      }
-      if (grounded && entry.airborne) {
-        const drop = entry.fallPeakY - position.y;
-        if (drop >= 3.0 && entry.maxDownwardSpeed >= 5.5) {
-          killNPC(entry, "caída de gran altura");
-          continue;
-        }
-        entry.airborne = false;
+    // Seguimiento de caída continuo, también en interiores.
+    if (velocity.y < -0.2 || entry.airborne) {
+      if (!entry.airborne) {
+        entry.airborne = true;
         entry.fallPeakY = position.y;
         entry.maxDownwardSpeed = 0;
       }
+      entry.fallPeakY = Math.max(entry.fallPeakY, position.y);
+      entry.maxDownwardSpeed = Math.max(entry.maxDownwardSpeed, -velocity.y);
     }
 
-    // Si se rompe el piso que pisan, vuelven a la física dinámica y pueden caer.
-    if (entry.insideBuilding && !buildingFloorIntact(entry.insideBuilding, entry.floorLevel)) {
-      body.setGravityScale(1);
+    // Si pierde el piso estructural, el personaje sigue sujeto a gravedad y cae.
+    if (entry.insideBuilding && entry.floorLevel > 0 &&
+        !buildingFloorIntact(entry.insideBuilding, entry.floorLevel)) {
       entry.insideBuilding = null;
       entry.aiState = "falling";
-      entry.thought = "Perdió el apoyo";
+      entry.thought = "El piso cedió";
       entry.airborne = true;
       entry.fallPeakY = position.y;
-      entry.maxDownwardSpeed = 0;
-      position = body.getPosition();
-      velocity = body.getLinearVelocity();
+      entry.maxDownwardSpeed = Math.max(0, -velocity.y);
     }
 
     const group = entry.insideBuilding;
     if (group && group.structure && !group.structure.removed) {
       const door = group.structure.visual.doorway;
-      const floorHeight = group.floorHeight || 2.8;
-      const stairX = group.centerX + group.width * 0.29;
       entry.thinkTimer -= dt;
       if (group.fireLevel > 0.015) {
         entry.aiState = "evacuating";
@@ -1170,52 +1278,60 @@ function updateNPCs(dt) {
         killNPC(entry, "exposición al humo");
         continue;
       }
-      position = body.getPosition();
-      const floorY = door.baseY + entry.floorLevel * floorHeight + entry.height * 0.5;
 
+      position = body.getPosition();
       if (entry.aiState === "evacuating" || entry.aiState === "leaving") {
         if (entry.floorLevel > 0) {
-          const targetY = door.baseY + (entry.floorLevel - 1) * floorHeight + entry.height * 0.5;
-          const dx = stairX - position.x, dy = targetY - position.y;
-          body.setLinearVelocity(V(
-            Math.abs(dx) > 0.18 ? Math.sign(dx) * 1.0 : 0,
-            Math.abs(dx) <= 0.18 ? clamp(dy * 1.8, -1.35, 1.35) : 0
-          ));
-          if (Math.abs(dx) <= 0.18 && Math.abs(dy) < 0.16) {
-            entry.floorLevel--;
-            body.setTransform(V(stairX, targetY), 0);
+          const ramp = group.physicsRamps && group.physicsRamps[entry.floorLevel - 1];
+          if (ramp) {
+            const dxToUpper = ramp.upperX - position.x;
+            // Primero alcanza la parte alta de la rampa y luego baja por su superficie.
+            const targetX = Math.abs(dxToUpper) > 0.5 ? ramp.upperX : ramp.lowerX;
+            driveNPC(entry, Math.sign(targetX - position.x), 1.05);
+            if (position.y < ramp.lowerY + 0.7 &&
+                Math.abs(position.x - ramp.lowerX) < 1.0) {
+              entry.floorLevel--;
+            }
+          } else {
+            driveNPC(entry, Math.sign(group.centerX - position.x), 0.8);
           }
         } else {
           const dx = door.x - position.x;
-          body.setLinearVelocity(V(Math.abs(dx) > 0.22 ? Math.sign(dx) * 1.0 : 0, clamp((floorY - position.y) * 1.4, -0.7, 0.7)));
-          if (Math.abs(dx) < 0.22) {
-            entry.exitDirection = entry.aiState === "evacuating" ? (position.x >= group.centerX ? 1 : -1) : entry.walkDirection;
+          driveNPC(entry, Math.sign(dx), 0.95);
+          if (Math.abs(dx) < 0.32) {
+            entry.exitDirection = position.x >= group.centerX ? 1 : -1;
             leaveBuilding(entry, group, entry.aiState === "evacuating");
           }
         }
       } else if (entry.aiState === "stairs") {
-        const targetY = door.baseY + entry.targetFloor * floorHeight + entry.height * 0.5;
-        const dx = stairX - position.x, dy = targetY - position.y;
-        body.setLinearVelocity(V(
-          Math.abs(dx) > 0.18 ? Math.sign(dx) * 0.85 : 0,
-          Math.abs(dx) <= 0.18 ? clamp(dy * 1.5, -1.1, 1.1) : 0
-        ));
-        if (Math.abs(dx) <= 0.18 && Math.abs(dy) < 0.16) {
-          entry.floorLevel = entry.targetFloor;
+        const ramp = group.physicsRamps && group.physicsRamps[entry.floorLevel];
+        if (ramp) {
+          const dxToLower = ramp.lowerX - position.x;
+          const targetX = Math.abs(dxToLower) > 0.5 ? ramp.lowerX : ramp.upperX;
+          driveNPC(entry, Math.sign(targetX - position.x), 1.0);
+          if (position.y >= ramp.upperY - 0.55 &&
+              Math.abs(position.x - ramp.upperX) < 1.05) {
+            entry.floorLevel = entry.targetFloor;
+            entry.aiState = "inside";
+            entry.thought = "Llegó a la siguiente planta";
+            entry.thinkTimer = 4 + Math.random() * 8;
+          }
+        } else {
           entry.aiState = "inside";
-          entry.thought = "Explorando una planta";
-          entry.thinkTimer = 4 + Math.random() * 8;
-          body.setTransform(V(stairX, targetY), 0);
+          entry.thinkTimer = 1;
         }
       } else {
-        const left = group.x + 0.34, right = group.x + group.width - 0.34;
-        if (position.x < left || position.x > right) entry.walkDirection *= -1;
+        const left = group.x + 0.32;
+        const right = group.x + group.width - 0.32;
+        if (position.x < left) entry.walkDirection = 1;
+        if (position.x > right) entry.walkDirection = -1;
         if (entry.thinkTimer <= 0) {
-          if (entry.floorLevel < Math.min(group.floors - 1, 6) && Math.random() < 0.28) {
+          if (entry.floorLevel < Math.min(group.floors - 1, 6) &&
+              Math.random() < 0.24) {
             entry.targetFloor = entry.floorLevel + 1;
             entry.aiState = "stairs";
-            entry.thought = "Subiendo por las escaleras";
-          } else if (Math.random() < 0.2) {
+            entry.thought = "Busca las escaleras";
+          } else if (Math.random() < 0.16) {
             entry.aiState = "leaving";
             entry.thought = "Decidió salir";
           } else {
@@ -1224,7 +1340,7 @@ function updateNPCs(dt) {
             entry.thought = "Recorriendo el interior";
           }
         }
-        body.setLinearVelocity(V(entry.walkDirection * 0.62, clamp((floorY - position.y) * 1.5, -0.55, 0.55)));
+        driveNPC(entry, entry.walkDirection, 0.72);
       }
       continue;
     }
@@ -1232,6 +1348,7 @@ function updateNPCs(dt) {
     entry.thinkTimer -= dt;
     position = body.getPosition();
     velocity = body.getLinearVelocity();
+
     if (entry.aiState === "approach") {
       const target = entry.targetBuilding;
       if (!target || !target.structure || target.structure.removed || target.fireLevel > 0.015) {
@@ -1240,18 +1357,16 @@ function updateNPCs(dt) {
         entry.thinkTimer = 1;
       } else {
         const door = target.structure.visual.doorway;
-        const dx = door.x - position.x;
-        const direction = Math.sign(dx) || entry.walkDirection;
-        body.setLinearVelocity(V(direction * 0.88, velocity.y));
-        if (Math.abs(dx) < 0.22 && Math.abs(position.y - (door.baseY + entry.height * 0.5)) < 0.6) {
+        const direction = Math.sign(door.x - position.x) || entry.walkDirection;
+        driveNPC(entry, direction, 0.95);
+        if (Math.abs(door.x - position.x) < 0.38 &&
+            Math.abs(position.y - (door.baseY + entry.height * 0.5)) < 0.55) {
           entry.insideBuilding = target;
           entry.floorLevel = 0;
           entry.aiState = "inside";
-          entry.thought = "Entró al edificio";
+          entry.thought = "Entró por la puerta";
           entry.thinkTimer = 4 + Math.random() * 8;
-          body.setGravityScale(0);
-          body.setTransform(V(door.x + direction * 0.57, door.baseY + entry.height * 0.5), 0);
-          body.setLinearVelocity(V(direction * 0.4, 0));
+          // Conserva gravedad, velocidad y colisiones al cruzar el umbral.
         }
         continue;
       }
@@ -1262,7 +1377,7 @@ function updateNPCs(dt) {
         entry.aiState = "wandering";
         entry.thought = "Explorando";
       } else {
-        body.setLinearVelocity(V(entry.walkDirection * 1.05, velocity.y));
+        driveNPC(entry, entry.walkDirection, 1.1);
         continue;
       }
     }
@@ -1276,7 +1391,8 @@ function updateNPCs(dt) {
         for (const candidate of buildingGroups) {
           if (!candidate.structure || candidate.structure.removed || candidate.fireLevel > 0.015) continue;
           const door = candidate.structure.visual.doorway;
-          const distance = Math.hypot(door.x - position.x, door.baseY - (position.y - entry.height * 0.5));
+          const distance = Math.hypot(door.x - position.x,
+            door.baseY - (position.y - entry.height * 0.5));
           if (distance < nearestDistance) { nearestDistance = distance; nearest = candidate; }
         }
         if (nearest && nearestDistance < 5.5 && Math.random() < 0.34) {
@@ -1288,28 +1404,7 @@ function updateNPCs(dt) {
       }
     }
 
-    // La fachada bloquea el paso salvo por el hueco de la puerta.
     if (activeWorld === "city") {
-      const feet = position.y - entry.height * 0.5, head = position.y + entry.height * 0.5;
-      let blocked = false;
-      for (const candidate of buildingGroups) {
-        if (!candidate.structure || candidate.structure.removed) continue;
-        const door = candidate.structure.visual.doorway;
-        const left = candidate.x, right = candidate.x + candidate.width;
-        const overlaps = position.x + entry.width * 0.5 > left && position.x - entry.width * 0.5 < right &&
-          head > door.baseY && feet < door.baseY + door.height;
-        const atDoor = feet <= door.baseY + 0.12 &&
-          Math.abs(position.x - door.x) < Math.max(0, door.width * 0.5 - entry.width * 0.5 + 0.04);
-        if (overlaps && !atDoor) {
-          const push = position.x >= candidate.centerX ? 1 : -1;
-          body.setTransform(V(push > 0 ? right + entry.width * 0.5 + 0.02 : left - entry.width * 0.5 - 0.02, position.y), 0);
-          entry.walkDirection = push;
-          body.setLinearVelocity(V(push * 0.35, velocity.y));
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) continue;
       for (const candidate of buildingGroups) {
         if (candidate.fireLevel <= 0.015) continue;
         const near = Math.abs(position.x - candidate.centerX) < candidate.width * 0.5 + 1.1 &&
@@ -1323,7 +1418,7 @@ function updateNPCs(dt) {
         }
       }
     }
-    body.setLinearVelocity(V(entry.walkDirection * 0.72, velocity.y));
+    driveNPC(entry, entry.walkDirection, 0.82);
   }
 }
 
@@ -1438,6 +1533,7 @@ function frame(time) {
           colliders: entries
         });
         syncSoftStructures();
+        syncBuildingPhysics(1 / 60);
       }
       updateFireEffects(1 / 60);
       if (particleWorld) particleWorld.step(1 / 60, entries.concat(softMatter ? softMatter.getCollisionProxies() : []), {
