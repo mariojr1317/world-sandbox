@@ -25,3 +25,8 @@
 .sea-spawn{background:#142e3d;border:1px solid #2d586d}
 .sea-spawn span{color:#81d8ec}
 @media(max-width:760px){.ocean-controls .sea-tool{width:calc(50% - 4px);font-size:8px;min-height:52px}.sea-mode-banner{padding:9px 7px}.sea-mode-banner small{font-size:8px}}
+
+/* Aircraft accident response: visual-only local flames, with a direct extinguish control. */
+.extinguish-tool{border-color:#72513a;background:#2e261f;color:#f2d1a8}
+.extinguish-tool span{color:#f2b76d}
+.extinguish-tool:hover{background:#443326;border-color:#b38350;color:#fff1dc}
