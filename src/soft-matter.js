@@ -17,7 +17,8 @@
       this.bodies = [];
       this.gravity = 9.81;
       this.iterations = 8;
-      this.maxNodes = 640;
+      // Larger sandbox budget: enough for multiple tall buildings while retaining a Chromebook-friendly ceiling.
+      this.maxNodes = 2400;
       this.nodeCount = 0;
       this.time = 0;
       this.ambientTemperature = 20;
@@ -133,8 +134,8 @@
       return ia < ib ? ia + ":" + ib : ib + ":" + ia;
     }
 
-    createBuildingStructure(centerX, baseY, columns = 6, floors = 7) {
-      const width = (columns + 1) * 0.76;
+    createBuildingStructure(centerX, baseY, columns = 6, floors = 7, widthScale = 1) {
+      const width = (columns + 1) * 0.76 * clamp(Number(widthScale) || 1, 1, 2);
       const floorHeight = 2.8; // escala de planta en metros de juego
       const height = floors * floorHeight;
       const cols = clamp(columns * 2, 6, 16);
