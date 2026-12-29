@@ -505,16 +505,21 @@
           node.fireSpreadTimer -= dt;
           if (node.fireSpreadTimer <= 0) {
             node.fireSpreadTimer = 0.55 + Math.random() * 0.65;
-            for (const neighbor of node.neighbors) {
-              if (!neighbor || neighbor.removed || neighbor.fireIntensity > 0.04) continue;
-              if (Math.random() < 0.12) {
-                neighbor.fireIntensity = 0.22 + Math.random() * 0.2;
-                neighbor.temp = Math.max(neighbor.temp, 255);
-                break;
-              }
+            const combustibleNeighbors = node.neighbors.filter(neighbor => {
+              if (!neighbor || neighbor.removed || (neighbor.fireIntensity || 0) > 0.04) return false;
+              const neighborMat = neighbor.materialProps || neighbor.body.materialProps;
+              return Number.isFinite(neighborMat.ignition) &&
+                neighbor.wetness < 0.8 && neighbor.moisture < 0.8;
+            });
+            if (combustibleNeighbors.length && Math.random() < 0.22) {
+              const neighbor = combustibleNeighbors[Math.floor(Math.random() * combustibleNeighbors.length)];
+              neighbor.fireIntensity = 0.22 + Math.random() * 0.2;
+              neighbor.burning = true;
+              neighbor.temp = Math.max(neighbor.temp, (neighbor.materialProps || neighbor.body.materialProps).ignition);
+              neighbor.fireSpreadTimer = 0.55;
             }
           }
-        } else if (node.materialProps.ignition === Infinity) {
+        } else if (!Number.isFinite(nodeMat.ignition)) {
           node.burning = false;
         }
         if (node.burning) {
@@ -523,7 +528,12 @@
           node.mass = node.baseMass * (1 - node.char * 0.28);
         }
         node.temp += delta;
-        if (node.temp >= nodeMat.ignition && Number.isFinite(nodeMat.ignition)) node.burning = true;
+        if (Number.isFinite(nodeMat.ignition) && node.temp >= nodeMat.ignition &&
+            node.wetness < 0.8 && node.moisture < 0.8) {
+          node.burning = true;
+          node.fireIntensity = Math.max(node.fireIntensity || 0, 0.18);
+        }
+        if (!Number.isFinite(nodeMat.ignition) && node.fireIntensity <= 0.01) node.burning = false;
         if (node.temp >= nodeMat.melt) node.molten = true;
       }
       for (const spring of body.springs) {
