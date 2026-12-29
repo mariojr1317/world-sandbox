@@ -1580,8 +1580,9 @@ function giveEarthquakeAlert(entry, event, announce = true) {
   if (entry.insideBuilding) {
     entry.quakeResponse = "cover";
     entry.covering = true;
+    entry.safeTargetX = entry.insideBuilding.centerX;
     entry.aiState = "covering";
-    entry.thought = "Se protege durante el temblor";
+    entry.thought = "Busca una zona interior protegida";
   } else {
     entry.quakeResponse = "seek";
     entry.covering = false;
@@ -1596,6 +1597,17 @@ function updateNPCCommunications(dt) {
   for (const entry of people) {
     entry.speechTimer = Math.max(0, (entry.speechTimer || 0) - dt);
     if (entry.speechTimer <= 0) entry.speech = "";
+    if (entry.quakeResponse === "safe") {
+      entry.safeTimer = Math.max(0, (entry.safeTimer || 0) - dt);
+      if (entry.safeTimer <= 0) {
+        entry.quakeResponse = null;
+        entry.quakeEventRef = null;
+        entry.quakeBroadcastEventRef = null;
+        entry.aiState = "wandering";
+        entry.thought = "Continúa explorando";
+        entry.thinkTimer = 1.2;
+      }
+    }
     if (!entry.quakeResponse) {
       entry.stress = Math.max(0, (entry.stress || 0) - dt * 0.08);
       if (entry.stress < 0.08 && entry.mood === "asustado") entry.mood = "tranquilo";
@@ -1735,10 +1747,17 @@ function updateNPCs(dt) {
     }
     if (entry.quakeResponse === "cover" && quakeStillActive) {
       entry.covering = true;
-      const v = body.getLinearVelocity();
-      body.applyForceToCenter(V(-v.x * body.getMass() * 4, -v.y * body.getMass() * 2), true);
+      const coverTargetX = Number.isFinite(entry.safeTargetX) ? entry.safeTargetX : position.x;
+      const coverDx = coverTargetX - position.x;
+      if (Math.abs(coverDx) > 0.48) {
+        driveNPC(entry, Math.sign(coverDx), 0.55);
+        entry.thought = "Se mueve a una zona interior protegida";
+      } else {
+        const v = body.getLinearVelocity();
+        body.applyForceToCenter(V(-v.x * body.getMass() * 4, -v.y * body.getMass() * 2), true);
+        entry.thought = "Se protege hasta que termine el temblor";
+      }
       entry.aiState = "covering";
-      entry.thought = "Se protege hasta que termine el temblor";
       balanceNPC(entry);
       continue;
     }
@@ -1747,6 +1766,7 @@ function updateNPCs(dt) {
       const dx = targetX - position.x;
       if (Math.abs(dx) < 0.55) {
         entry.quakeResponse = "safe";
+        entry.safeTimer = 7 + Math.random() * 4;
         entry.aiState = "safe";
         entry.covering = false;
         entry.thought = "Está en un espacio abierto";
