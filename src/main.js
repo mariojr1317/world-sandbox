@@ -38,6 +38,7 @@ let entries = [];
 let buildingGroups = [];
 let pendingImpacts = [];
 let pendingPlaneCrashes = [];
+let pendingNPCImpacts = [];
 let planeCrashEffects = [];
 let fireSmokeParticles = [];
 let toastTimer = 0;
@@ -92,6 +93,7 @@ function addEntry(body, data) {
 
 function makeGround(y) {
   const body = world.createBody({ position: V(0, y - 0.5) });
+  body.setUserData({ kind: "ground", groundY: y });
   body.createFixture(new P.Box(100, 0.5), { friction: 0.85 });
 }
 
@@ -255,6 +257,7 @@ function clearWorld() {
   buildingGroups = [];
   pendingImpacts = [];
   pendingPlaneCrashes = [];
+  pendingNPCImpacts = [];
   planeCrashEffects = [];
   fireSmokeParticles = [];
   selected = null;
@@ -272,8 +275,25 @@ function switchWorld(type) {
   clearWorld();
   world = new P.World({ gravity: V(0, -GRAVITY * gravityScale) });
   world.on("begin-contact", contact => {
-    const a = contact.getFixtureA().getBody().getUserData();
-    const b = contact.getFixtureB().getBody().getUserData();
+    const bodyA = contact.getFixtureA().getBody();
+    const bodyB = contact.getFixtureB().getBody();
+    const a = bodyA.getUserData();
+    const b = bodyB.getUserData();
+
+    // Se captura la velocidad al comenzar el contacto, antes del solver de colisiones.
+    const npc = a && a.kind === "npc" ? a : b && b.kind === "npc" ? b : null;
+    const ground = a && a.kind === "ground" ? a : b && b.kind === "ground" ? b : null;
+    if (npc && ground && !npc.dead && !npc.removed) {
+      const velocity = npc.body.getLinearVelocity();
+      const position = npc.body.getPosition();
+      pendingNPCImpacts.push({
+        entry: npc,
+        impactSpeed: Math.max(0, -velocity.y),
+        peakY: Math.max(npc.fallPeakY || position.y, position.y),
+        impactY: position.y
+      });
+    }
+
     // Colisiones de objetos físicos comunes contra estructuras. Los aviones no se
     // procesan aquí: este sistema cubre pruebas de carga y objetos de sandbox.
     if (a && b && a.kind === "crate" && (b.kind === "building" || b.kind === "ship")) {
@@ -352,6 +372,25 @@ function processImpacts() {
   for (const hit of pendingImpacts) unique.set(hit.group || hit.hit, hit);
   pendingImpacts = [];
   for (const hit of unique.values()) damageBuilding(hit.group, hit.hit, hit.impactor, hit.point);
+}
+
+function processNPCImpacts() {
+  const impacts = pendingNPCImpacts;
+  pendingNPCImpacts = [];
+  for (const impact of impacts) {
+    const entry = impact.entry;
+    if (!entry || entry.removed || entry.dead || entry.insideBuilding) continue;
+    const peakY = Math.max(impact.peakY, entry.fallPeakY || impact.peakY);
+    const drop = peakY - impact.impactY;
+    const impactSpeed = Math.max(impact.impactSpeed, entry.maxDownwardSpeed || 0);
+    if (drop >= 3.0 && impactSpeed >= 5.5) {
+      killNPC(entry, "caída de gran altura");
+    } else {
+      entry.airborne = false;
+      entry.fallPeakY = impact.impactY;
+      entry.maxDownwardSpeed = 0;
+    }
+  }
 }
 
 function processPlaneCrashes() {
@@ -1082,7 +1121,7 @@ function updateNPCs(dt) {
     if (activeWorld === "city" && !entry.insideBuilding) {
       const feet = position.y - entry.height * 0.5;
       const grounded = feet <= groundY + 0.16 && Math.abs(velocity.y) < 1.25;
-      if (!grounded && (velocity.y < -0.75 || entry.airborne)) {
+      if (!grounded && position.y > groundY + 2.2 && (velocity.y < -0.25 || entry.airborne)) {
         if (!entry.airborne) {
           entry.airborne = true;
           entry.fallPeakY = position.y;
@@ -1093,7 +1132,7 @@ function updateNPCs(dt) {
       }
       if (grounded && entry.airborne) {
         const drop = entry.fallPeakY - position.y;
-        if (drop >= 4.5 && entry.maxDownwardSpeed >= 7.5) {
+        if (drop >= 3.0 && entry.maxDownwardSpeed >= 5.5) {
           killNPC(entry, "caída de gran altura");
           continue;
         }
@@ -1416,6 +1455,7 @@ function frame(time) {
         time: ocean ? ocean.time : 0
       });
       processImpacts();
+      processNPCImpacts();
       processPlaneCrashes();
       updatePlaneCrashEffects(1 / 60);
       accumulator -= 1 / 60;
