@@ -40,6 +40,8 @@ let pendingImpacts = [];
 let pendingPlaneCrashes = [];
 let pendingNPCImpacts = [];
 let planeCrashEffects = [];
+// Accident fire remains attached to the aircraft wreck and never spreads to structures.
+let planeFireEffects = [];
 let fireSmokeParticles = [];
 let blueImpactEffects = [];
 let toastTimer = 0;
@@ -391,6 +393,7 @@ function clearWorld() {
   pendingPlaneCrashes = [];
   pendingNPCImpacts = [];
   planeCrashEffects = [];
+  planeFireEffects = [];
   fireSmokeParticles = [];
   selected = null;
   showSelection(null);
@@ -441,7 +444,7 @@ function switchWorld(type) {
 
     // Any physical contact involving an aircraft causes a visual game-style crash burst.
     // The burst is cosmetic: it adds no blast force and does not damage nearby objects.
-    const aircraft = [a, b].filter(entry => entry && entry.kind === "plane");
+    const aircraft = [a, b].filter(entry => entry && entry.kind === "plane" && !entry.crashed);
     if (aircraft.length) {
       const manifold = contact.getWorldManifold ? contact.getWorldManifold() : null;
       const point = manifold && manifold.points && manifold.points[0];
@@ -531,39 +534,41 @@ function processPlaneCrashes() {
   if (!pendingPlaneCrashes.length) return;
   const unique = new Map();
   for (const crash of pendingPlaneCrashes) {
-    if (crash.entry && !crash.entry.removed) unique.set(crash.entry, crash);
+    if (crash.entry && !crash.entry.removed && !crash.entry.crashed) unique.set(crash.entry, crash);
   }
   pendingPlaneCrashes = [];
   for (const { entry, point } of unique.values()) {
-    if (!entry || entry.removed) continue;
+    if (!entry || entry.removed || entry.crashed) continue;
     const position = point && Number.isFinite(point.x) && Number.isFinite(point.y)
       ? point
       : entry.body.getPosition();
     const velocity = entry.body.getLinearVelocity();
     const angle = entry.body.getAngle();
     const particles = [];
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 24; i++) {
       const direction = Math.random() * Math.PI * 2;
-      const speed = 1.1 + Math.random() * 5.2;
-      const smoke = i >= 15;
+      const speed = 0.6 + Math.random() * 2.8;
+      const smoke = i >= 12;
       particles.push({
         x: position.x, y: position.y,
-        vx: Math.cos(direction) * speed + velocity.x * 0.12,
-        vy: Math.sin(direction) * speed + velocity.y * 0.12,
-        age: 0, life: smoke ? 0.75 + Math.random() * 0.65 : 0.22 + Math.random() * 0.35,
-        radius: smoke ? 0.07 + Math.random() * 0.13 : 0.035 + Math.random() * 0.065,
+        vx: Math.cos(direction) * speed + velocity.x * 0.05,
+        vy: Math.sin(direction) * speed + velocity.y * 0.05,
+        age: 0, life: smoke ? 0.9 + Math.random() * 0.8 : 0.18 + Math.random() * 0.28,
+        radius: smoke ? 0.06 + Math.random() * 0.11 : 0.025 + Math.random() * 0.045,
         smoke
       });
     }
-    planeCrashEffects.push({ x: position.x, y: position.y, age: 0, flash: 0.13, particles, angle });
-    entry.removed = true;
-    if (selected === entry) {
-      selected = null;
-      showSelection(null);
-    }
-    world.destroyBody(entry.body);
-    entries = entries.filter(item => item !== entry);
-    toast("Avión dañado por impacto · restos y humo");
+    planeCrashEffects.push({ x: position.x, y: position.y, age: 0, flash: 0.1, particles, angle });
+
+    // The incident is represented as a contained fire on the aircraft wreck.
+    // It has no heat transfer, blast force, structure damage, or fire spread.
+    entry.crashed = true;
+    entry.fireExtinguished = false;
+    entry.body.setLinearVelocity(V(velocity.x * 0.18, velocity.y * 0.18));
+    entry.body.setAngularVelocity(entry.body.getAngularVelocity() * 0.18);
+    entry.body.setAwake(true);
+    planeFireEffects.push({ entry, age: 0, life: 18, emitTimer: 0, particles: [] });
+    toast("Accidente aéreo · fuego y humo localizados en el avión");
   }
   updateCount();
 }
@@ -583,6 +588,43 @@ function updatePlaneCrashEffects(dt) {
   }
   planeCrashEffects = planeCrashEffects.filter(effect =>
     effect.particles.some(particle => particle.age < particle.life)
+  );
+
+  for (const effect of planeFireEffects) {
+    const entry = effect.entry;
+    if (!entry || entry.removed || entry.fireExtinguished) {
+      effect.age = effect.life;
+      continue;
+    }
+    effect.age += dt;
+    const position = entry.body.getPosition();
+    effect.x = position.x;
+    effect.y = position.y;
+    effect.angle = entry.body.getAngle();
+    effect.emitTimer -= dt;
+    if (effect.emitTimer <= 0) {
+      const air = atmosphere ? atmosphere.windAt(position.x, position.y) : { x: 0, y: 0 };
+      effect.particles.push({
+        x: position.x + (Math.random() - 0.5) * 0.85,
+        y: position.y + 0.2 + Math.random() * 0.22,
+        vx: air.x * 0.035 + (Math.random() - 0.5) * 0.12,
+        vy: 0.28 + Math.random() * 0.28,
+        radius: 0.09 + Math.random() * 0.09,
+        age: 0, life: 2.2 + Math.random() * 1.2
+      });
+      effect.emitTimer = 0.16;
+    }
+    for (const particle of effect.particles) {
+      particle.age += dt;
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+      particle.vy += 0.08 * dt;
+      particle.radius += dt * 0.045;
+    }
+    effect.particles = effect.particles.filter(particle => particle.age < particle.life);
+  }
+  planeFireEffects = planeFireEffects.filter(effect =>
+    effect.age < effect.life && effect.entry && !effect.entry.removed && !effect.entry.fireExtinguished
   );
 }
 
@@ -611,6 +653,55 @@ function drawPlaneCrashEffects() {
       ctx.restore();
     }
   }
+
+  // Flames and smoke are visual-only and stay attached to the crashed aircraft.
+  for (const effect of planeFireEffects) {
+    const entry = effect.entry;
+    if (!entry || entry.removed || entry.fireExtinguished) continue;
+    const p = worldToScreen(effect.x, effect.y);
+    const flicker = 0.82 + Math.sin(effect.age * 18) * 0.13 + Math.sin(effect.age * 31) * 0.05;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(-(effect.angle || 0));
+    const flameSize = Math.max(3, view.scale * 0.16);
+    for (let i = 0; i < 3; i++) {
+      const offset = (i - 1) * flameSize * 1.05;
+      ctx.globalAlpha = 0.86;
+      ctx.fillStyle = "#e66b35";
+      ctx.beginPath();
+      ctx.ellipse(offset, -flameSize * 0.17, flameSize * 0.48, flameSize * flicker, -0.18 * i, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffc15c";
+      ctx.beginPath();
+      ctx.ellipse(offset, -flameSize * 0.22, flameSize * 0.22, flameSize * 0.62 * flicker, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    for (const particle of effect.particles) {
+      const fade = Math.max(0, 1 - particle.age / particle.life);
+      const smokePoint = worldToScreen(particle.x, particle.y);
+      ctx.save();
+      ctx.globalAlpha = fade * 0.34;
+      ctx.fillStyle = "#515b61";
+      ctx.beginPath();
+      ctx.arc(smokePoint.x, smokePoint.y, Math.max(2, particle.radius * view.scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
+function extinguishPlaneFires() {
+  let extinguished = 0;
+  for (const effect of planeFireEffects) {
+    if (effect.entry && !effect.entry.removed && !effect.entry.fireExtinguished) {
+      effect.entry.fireExtinguished = true;
+      extinguished++;
+    }
+  }
+  planeFireEffects = [];
+  toast(extinguished ? "Fuegos de aeronave extinguidos" : "No hay fuegos de aeronave activos");
 }
 
 function repairBuildings() {
@@ -658,6 +749,13 @@ function updateInspector() {
     const flooded = selected.compartments.reduce((sum, c) => sum + c.water, 0) / selected.compartments.length;
     document.querySelector("#selection-detail").textContent = "Inundación: " + Math.round(flooded * 100) + "% · Vías abiertas: " + selected.compartments.filter(c => c.leak > 0).length;
     document.querySelector("#flood-readout").textContent = Math.round(flooded * 100) + "%";
+  } else if (selected.kind === "plane") {
+    const burning = selected.crashed && !selected.fireExtinguished &&
+      planeFireEffects.some(effect => effect.entry === selected);
+    document.querySelector("#selection-detail").textContent = !selected.crashed
+      ? "Aeronave · sin daños"
+      : (burning ? "Accidente · fuego localizado" : "Accidente · fuego extinguido");
+    state.textContent = selected.crashed ? (burning ? "Fuego localizado" : "Aeronave accidentada") : state.textContent;
   } else if (selected.kind === "npc") {
     const states = {
       wandering: "Explorando", approach: "Buscando entrada", inside: "Dentro del edificio",
@@ -1990,6 +2088,8 @@ document.querySelector("#pause-btn").addEventListener("click", event => {
 document.querySelector("#reset-btn").addEventListener("click", () => switchWorld(activeWorld));
 document.querySelector("#delete-btn").addEventListener("click", removeSelected);
 document.querySelector("#repair-btn").addEventListener("click", repairBuildings);
+const extinguishPlaneButton = document.querySelector("#extinguish-plane-fire");
+if (extinguishPlaneButton) extinguishPlaneButton.addEventListener("click", extinguishPlaneFires);
 document.querySelectorAll("[data-sea-tool]").forEach(button => button.addEventListener("click", () => {
   activeParticleTool = null;
   particleWorld?.setEmitter(null);
