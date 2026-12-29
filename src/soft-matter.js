@@ -546,7 +546,12 @@
         if (spring.broken) continue;
         const a = spring.a, b = spring.b;
         const springMat = spring.materialProps || mat;
-        const flow = (a.temp - b.temp) * springMat.conductivity * dt / Math.max(0.1, springMat.heatCapacity);
+        // Building meshes contain several parallel spring links per node pair.
+        // Scale their lumped heat transfer so facade heat reaches the frame instead
+        // of being numerically drained by the many links in one simulation step.
+        const conductionScale = body.visual && body.visual.type === "building" ? 0.08 : 1;
+        const flow = (a.temp - b.temp) * springMat.conductivity * dt * conductionScale /
+          Math.max(0.1, springMat.heatCapacity);
         heatDelta.set(a, (heatDelta.get(a) || 0) - flow * 0.5);
         heatDelta.set(b, (heatDelta.get(b) || 0) + flow * 0.5);
       }
