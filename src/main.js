@@ -101,7 +101,7 @@ function makeBuilding(x = 8.5, floors = 7, columns = 6) {
   const spacing = 0.76;
   const floorHeight = 2.8;
   const width = (columns + 1) * spacing;
-  const height = (floors + 1) * floorHeight;
+  const height = floors * floorHeight;
   const centerX = x + width * 0.5;
   const structure = softMatter.createBuildingStructure(centerX, 0, columns, floors);
   if (!structure) {
@@ -224,6 +224,8 @@ function syncBuildingPhysics(dt = 1 / 60) {
       }
       const x = (lower.x + upper.x) * 0.5;
       const y = (lower.y + upper.y) * 0.5;
+      part.lowerX = lower.x; part.lowerY = lower.y;
+      part.upperX = upper.x; part.upperY = upper.y;
       const angle = Math.atan2(upper.y - lower.y, upper.x - lower.x);
       part.body.setLinearVelocity(V((x - part.lastX) / dt, (y - part.lastY) / dt));
       part.body.setAngularVelocity((angle - part.lastAngle) / dt);
@@ -279,8 +281,11 @@ function makeNPC(x = 1, y = 0.86) {
     allowSleep: true
   });
   // Un único cuerpo dinámico con torso, cabeza y zona de apoyo; puede caer y girar.
-  body.createFixture(new P.Box(0.19, 0.57, V(0, -0.15)), {
+  body.createFixture(new P.Box(0.18, 0.48, V(0, -0.02)), {
     density: 0.78, friction: 0.82, restitution: 0.02
+  });
+  body.createFixture(new P.Circle(V(0, -0.68), 0.18), {
+    density: 0.52, friction: 0.88, restitution: 0.01
   });
   body.createFixture(new P.Circle(V(0, 0.69), 0.17), {
     density: 0.32, friction: 0.55, restitution: 0.02
@@ -406,7 +411,7 @@ function switchWorld(type) {
     // Se captura la velocidad al comenzar el contacto, antes del solver de colisiones.
     const npc = a && a.kind === "npc" ? a : b && b.kind === "npc" ? b : null;
     const support = [a, b].find(item =>
-      item && (item.kind === "ground" || item.kind === "buildingFloor")
+      item && (item.kind === "ground" || item.kind === "buildingFloor" || item.kind === "buildingStair")
     );
     if (npc && support && !npc.dead && !npc.removed) {
       const velocity = npc.body.getLinearVelocity();
