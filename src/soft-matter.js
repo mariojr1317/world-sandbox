@@ -145,14 +145,12 @@
       const spacingX = width / (cols - 1);
       const spacingY = height / (visibleRows - 1);
       const foundationDepth = foundationRows * spacingY;
-      const frameCols = columns <= 3
-        ? Array.from({ length: cols }, (_, index) => index)
-        : [...new Set([
-            0,
-            Math.round((cols - 1) / 3),
-            Math.round((cols - 1) * 2 / 3),
-            cols - 1
-          ])];
+      // Columnas interiores: la fachada permanece como envolvente exterior de concreto.
+      // El armazón emplea nodos y resortes que ya pertenecen a este mismo edificio.
+      const frameFractions = columns >= 6 ? [0.25, 0.5, 0.75] : [0.33, 0.67];
+      const frameCols = [...new Set(frameFractions.map(fraction =>
+        clamp(Math.round((cols - 1) * fraction), 1, cols - 2)
+      ))];
       const beamRows = new Set(
         Array.from({ length: floors + 1 }, (_, floor) => foundationRows + floor * 2)
       );
@@ -194,7 +192,8 @@
           styleIndex,
           foundationRows,
           frameCols,
-        floorHeight,
+          beamRows: Array.from(beamRows),
+          floorHeight,
         floorCount: floors,
         baseY,
         doorway: { x: centerX, baseY, width: 0.92, height: 2.05 }
@@ -799,6 +798,48 @@
 
     _drawStructuralSkin(ctx, body, worldToScreen) {
       const visual = body.visual;
+
+      // Armazón portante interior, dibujado detrás de la fachada.
+      // Cada barra consulta el resorte real del edificio: si se rompe, deja de dibujarse.
+      if (visual.type === "building") {
+        ctx.save();
+        ctx.lineCap = "square";
+        const drawMember = (a, b, width, color) => {
+          if (!a || !b) return;
+          const spring = body.springLookup.get(this._springKey(body, a, b));
+          if (!spring || spring.broken) return;
+          const pa = worldToScreen(a.x, a.y), pb = worldToScreen(b.x, b.y);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+        };
+        const columnWidth = 3.2;
+        const beamWidth = 2.8;
+        for (const col of visual.frameCols || []) {
+          for (let row = visual.foundationRows || 0; row < body.rows - 1; row++) {
+            drawMember(body.grid[row] && body.grid[row][col], body.grid[row + 1] && body.grid[row + 1][col],
+              columnWidth, "#344b56");
+          }
+        }
+        for (const row of visual.beamRows || []) {
+          for (let col = 0; col < body.cols - 1; col++) {
+            drawMember(body.grid[row] && body.grid[row][col], body.grid[row] && body.grid[row][col + 1],
+              beamWidth, "#475f69");
+          }
+        }
+        const frameCols = visual.frameCols || [];
+        for (let index = 0; index < frameCols.length - 1; index++) {
+          const left = frameCols[index], right = frameCols[index + 1];
+          for (let row = visual.foundationRows || 0; row < body.rows - 1; row += 2) {
+            drawMember(body.grid[row] && body.grid[row][left], body.grid[row + 1] && body.grid[row + 1][right],
+              1.6, "rgba(93,117,126,0.82)");
+            drawMember(body.grid[row] && body.grid[row][right], body.grid[row + 1] && body.grid[row + 1][left],
+              1.6, "rgba(93,117,126,0.82)");
+          }
+        }
+        ctx.restore();
+      }
+
       for (let row = body.visual.foundationRows || 0; row < body.rows - 1; row++) {
         for (let col = 0; col < body.cols - 1; col++) {
           const a = body.grid[row] && body.grid[row][col];
@@ -859,24 +900,16 @@
             const wy = (pa.y + pb.y + pc.y + pd.y) * 0.25;
             const cellW = Math.max(2, Math.hypot(pb.x - pa.x, pb.y - pa.y));
             const cellH = Math.max(2, Math.hypot(pc.x - pa.x, pc.y - pa.y));
-            if (row === (visual.foundationRows || 0) && col === Math.floor(body.cols * 0.5)) {
-              const doorW = cellW * 0.82, doorH = cellH * 0.88;
-              ctx.fillStyle = "#4b5557";
-              ctx.fillRect(wx - doorW * 0.5, wy - doorH * 0.5, doorW, doorH);
-              ctx.fillStyle = "#9db8bd";
-              ctx.fillRect(wx - doorW * 0.34, wy - doorH * 0.42, doorW * 0.68, doorH * 0.54);
-              ctx.fillStyle = "#d7c9a8";
-              ctx.fillRect(wx + doorW * 0.22, wy + doorH * 0.2, 1.2, 1.2);
-            } else if (row > 1 && row < body.rows - 2 && col % 2 === 0) {
+            if (row > 1 && row < body.rows - 2 && col % 2 === 0) {
               const ww = Math.max(4, cellW * 0.58);
               const wh = Math.max(5, cellH * 0.68);
               ctx.fillStyle = "#53646b";
               ctx.fillRect(wx - ww * 0.5 - 1, wy - wh * 0.5 - 1, ww + 2, wh + 2);
               ctx.fillStyle = row % 4 === 0 ? "#243f50" : "#31566b";
               ctx.fillRect(wx - ww * 0.5, wy - wh * 0.5, ww, wh);
-              ctx.fillStyle = "rgba(190,226,235,0.86)";
+              ctx.fillStyle = "rgba(190,226,235,0.22)";
               ctx.fillRect(wx - ww * 0.36, wy - wh * 0.34, ww * 0.24, wh * 0.68);
-              ctx.fillStyle = "rgba(13,32,43,0.78)";
+              ctx.fillStyle = "rgba(13,32,43,0.32)";
               ctx.fillRect(wx + ww * 0.08, wy - wh * 0.5, Math.max(1, ww * 0.08), wh);
               ctx.fillRect(wx - ww * 0.5, wy + wh * 0.36, ww, Math.max(1, wh * 0.1));
               if ((row + visual.styleIndex) % 5 === 0 && col % 4 === 0) {
@@ -909,39 +942,10 @@
             const topLeft = worldToScreen(door.x - door.width * 0.5, door.baseY + door.height);
             const bottomRight = worldToScreen(door.x + door.width * 0.5, door.baseY);
             const doorW = bottomRight.x - topLeft.x, doorH = bottomRight.y - topLeft.y;
-            ctx.fillStyle = "rgba(15,25,29,0.96)";
-            ctx.fillRect(topLeft.x, topLeft.y, doorW, doorH);
-            ctx.strokeStyle = "#56676d";
+            // Marco sin panel opaco: conserva un hueco visual de entrada.
+            ctx.strokeStyle = "#344b56";
             ctx.lineWidth = Math.max(2, doorW * 0.045);
             ctx.strokeRect(topLeft.x, topLeft.y, doorW, doorH);
-            ctx.fillStyle = "rgba(91,125,137,0.42)";
-            ctx.fillRect(topLeft.x + doorW * 0.08, topLeft.y + doorH * 0.06, doorW * 0.84, doorH * 0.9);
-            ctx.fillStyle = "#d4c7a8";
-            ctx.beginPath(); ctx.arc(bottomRight.x - doorW * 0.14, topLeft.y + doorH * 0.5, Math.max(1.5, doorW * 0.035), 0, Math.PI * 2); ctx.fill();
-          }
-          // Losas interiores y hueco de escaleras a escala de planta.
-          const floorHeight = visual.floorHeight || 2.8;
-          const floorCount = visual.floorCount || 1;
-          const leftEdge = body.grid[visual.foundationRows || 0][0];
-          const rightEdge = body.grid[visual.foundationRows || 0][body.cols - 1];
-          if (leftEdge && rightEdge) {
-            const lineLeftX = leftEdge.x + body.spacingX * 0.35;
-            const lineRightX = rightEdge.x - body.spacingX * 0.35;
-            ctx.strokeStyle = "rgba(39,52,57,0.72)";
-            ctx.lineWidth = 2;
-            for (let floor = 1; floor < floorCount; floor++) {
-              const y = door.baseY + floor * floorHeight;
-              const a = worldToScreen(lineLeftX, y), b = worldToScreen(lineRightX, y);
-              ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-            }
-            const stairX = door.x + (rightEdge.x - leftEdge.x) * 0.29;
-            ctx.strokeStyle = "rgba(38,52,57,0.82)";
-            ctx.lineWidth = 1.6;
-            for (let floor = 0; floor < floorCount - 1; floor++) {
-              const low = worldToScreen(stairX, door.baseY + floor * floorHeight + 0.18);
-              const high = worldToScreen(stairX + 0.34, door.baseY + (floor + 1) * floorHeight - 0.18);
-              ctx.beginPath(); ctx.moveTo(low.x, low.y); ctx.lineTo(high.x, high.y); ctx.stroke();
-            }
           }
           const topRow = body.grid[body.rows - 1];
           const left = topRow && topRow[0];
