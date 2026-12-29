@@ -41,6 +41,7 @@ let pendingPlaneCrashes = [];
 let pendingNPCImpacts = [];
 let planeCrashEffects = [];
 let fireSmokeParticles = [];
+let blueImpactEffects = [];
 let toastTimer = 0;
 let view = { x: 0, y: 5.1, scale: 34 };
 let viewWidth = 0;
@@ -1085,6 +1086,7 @@ function draw(time) {
   if (atmosphere) atmosphere.draw(ctx, viewWidth, viewHeight, view, worldToScreen, view.scale);
   for (const entry of entries) if (entry.kind !== "npc") drawEntry(entry);
   drawPlaneCrashEffects();
+  drawBlueImpactEffects();
   if (particleWorld) particleWorld.draw(ctx, worldToScreen, view.scale);
   if (softMatter) softMatter.draw(ctx, worldToScreen, view.scale, showStructureDebug);
   drawFireEffects(time);
@@ -1191,9 +1193,59 @@ function triggerTsunami() {
   toast("Maremoto generado · ola de " + event.amplitude.toFixed(1) + " m avanzando por el mar");
 }
 
+function addBlueImpactEffect(entry) {
+  const p = entry.body.getPosition();
+  const droplets = [];
+  for (let i = 0; i < 13; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const distance = 0.12 + Math.random() * 0.48;
+    droplets.push({
+      x: p.x + Math.cos(angle) * distance,
+      y: Math.max(0.035, p.y - 0.48 + Math.sin(angle) * distance * 0.55),
+      radius: 0.025 + Math.random() * 0.055,
+      rotation: Math.random() * Math.PI
+    });
+  }
+  blueImpactEffects.push({ x: p.x, y: Math.max(0.035, p.y - 0.48), age: 0, life: 7, droplets });
+}
+
+function updateBlueImpactEffects(dt) {
+  for (const effect of blueImpactEffects) effect.age += dt;
+  blueImpactEffects = blueImpactEffects.filter(effect => effect.age < effect.life);
+}
+
+function drawBlueImpactEffects() {
+  for (const effect of blueImpactEffects) {
+    const fade = Math.max(0, 1 - effect.age / effect.life);
+    for (const drop of effect.droplets) {
+      const p = worldToScreen(drop.x, drop.y);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(drop.rotation);
+      ctx.globalAlpha = fade * 0.72;
+      ctx.fillStyle = "#168fe8";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(1, drop.radius * view.scale * 1.35),
+        Math.max(1, drop.radius * view.scale * 0.72), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const center = worldToScreen(effect.x, effect.y);
+    ctx.save();
+    ctx.globalAlpha = fade * 0.5;
+    ctx.fillStyle = "#087bd0";
+    ctx.beginPath();
+    ctx.ellipse(center.x, center.y, Math.max(2, 0.13 * view.scale),
+      Math.max(1, 0.035 * view.scale), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 function killNPC(entry, reason) {
   if (!entry || entry.dead || entry.removed) return;
   entry.dead = true;
+  addBlueImpactEffect(entry);
   entry.aiState = "dead";
   entry.thought = "Sin vida";
   entry.deathReason = reason;
@@ -1592,6 +1644,7 @@ function frame(time) {
     accumulator += dt * speed;
     while (accumulator >= 1 / 60) {
       updateNPCs(1 / 60);
+      updateBlueImpactEffects(1 / 60);
       currentGroundMotion = advanceEarthquake(1 / 60);
       if (atmosphere) atmosphere.step(entries, 1 / 60);
       applyBuoyancy();
