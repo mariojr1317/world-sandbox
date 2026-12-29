@@ -78,7 +78,8 @@
             materialProps: options.nodeMaterialAt ? (MATERIALS[options.nodeMaterialAt(row, col, rows, cols)] || mat) : mat,
             temp: this.ambientTemperature,
             wetness: 0, moisture: 0, burning: false, char: 0,
-            fireIntensity: 0, fireSpreadTimer: 0, fireSmokeTimer: 0, neighbors: [],
+            fireIntensity: 0, fireSpreadTimer: 0, fireSmokeTimer: 0,
+            surfaceFireIntensity: 0, surfaceFireSpreadTimer: 0, neighbors: [],
             foundation: row < body.foundationRows,
             fixed: options.fixedNodeAt ? !!options.fixedNodeAt(row, col, rows, cols) : (!!options.fixedBottom && row === 0),
             boundary: row === 0 || col === 0 || row === rows - 1 || col === cols - 1,
@@ -247,6 +248,7 @@
         node.wetness = node.moisture = node.char = 0;
         node.burning = false; node.molten = false; node.debris = false;
         node.fireIntensity = 0; node.fireSpreadTimer = 0; node.fireSmokeTimer = 0;
+        node.surfaceFireIntensity = 0; node.surfaceFireSpreadTimer = 0;
         node.mass = node.baseMass;
       }
       for (const spring of target.springs) { spring.broken = false; spring.strain = 0; spring.seismicFatigue = 0; spring.damage = 0; spring.plasticOffset = 0; }
@@ -357,6 +359,20 @@
           if (distance > radius) continue;
           const nodeMat = node.materialProps || body.materialProps;
           const falloff = 1 - distance / Math.max(0.001, radius);
+
+          // The concrete facade receives an independent visual surface-fire layer.
+          // It produces flames and smoke but does not weaken or heat the load-bearing
+          // concrete/steel nodes. This keeps environmental fire separate from impacts.
+          if (body.visual && body.visual.type === "building") {
+            node.surfaceFireIntensity = Math.max(
+              node.surfaceFireIntensity || 0,
+              0.48 + falloff * 0.38
+            );
+            node.surfaceFireSpreadTimer = Math.min(node.surfaceFireSpreadTimer || 0.45, 0.45);
+            affected++;
+            continue;
+          }
+
           const heat = 245 + falloff * 85;
           node.temp = Math.max(node.temp, heat);
           const canBurn = Number.isFinite(nodeMat.ignition) &&
