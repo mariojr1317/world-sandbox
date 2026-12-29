@@ -13,6 +13,8 @@ let earthquakeEvent = null;
 let currentGroundMotion = null;
 let activeMatterTool = null;
 let activeParticleTool = null;
+let activeGravityWellTool = false;
+let gravityWells = [];
 let activeSeaTool = "select";
 let selectedShipMaterial = "steel";
 let showStructureDebug = false;
@@ -364,6 +366,7 @@ function clearWorld() {
   pendingNPCImpacts = [];
   planeCrashEffects = [];
   planeFireEffects = [];
+  gravityWells = [];
   fireSmokeParticles = [];
   selected = null;
   showSelection(null);
@@ -374,6 +377,8 @@ function switchWorld(type) {
   activeWorld = type;
   activeParticleTool = null;
   activeMatterTool = null;
+  activeGravityWellTool = false;
+  document.querySelector("#antimatter-well-tool")?.classList.remove("active");
   document.querySelectorAll("[data-matter-tool]").forEach(button => button.classList.remove("active"));
   particleWorld?.setEmitter(null);
   document.querySelectorAll("[data-particle-tool]").forEach(button => button.classList.remove("active"));
@@ -1166,6 +1171,84 @@ function syncSoftStructures() {
   }
 }
 
+function updateGravityWells(dt) {
+  if (!gravityWells.length) return;
+  for (const well of gravityWells) {
+    well.age += dt;
+    if (!particleWorld) continue;
+    for (let i = particleWorld.particles.length - 1; i >= 0; i--) {
+      const particle = particleWorld.particles[i];
+      const dx = well.x - particle.x;
+      const dy = well.y - particle.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance > well.radius) continue;
+      if (distance < 0.16) {
+        particleWorld.particles.splice(i, 1);
+        continue;
+      }
+      const falloff = 1 - distance / well.radius;
+      const acceleration = 22 * falloff * falloff;
+      const nx = dx / distance;
+      const ny = dy / distance;
+      // Remolino fantástico limitado a partículas sueltas; no aplica fuerzas a objetos.
+      const radial = acceleration * 0.82;
+      const tangential = acceleration * 0.48;
+      particle.vx += (nx * radial - ny * tangential) * dt;
+      particle.vy += (ny * radial + nx * tangential) * dt;
+      particle.vx = clamp(particle.vx, -13, 13);
+      particle.vy = clamp(particle.vy, -13, 13);
+    }
+  }
+  gravityWells = gravityWells.filter(well => well.age < well.life);
+  if (particleWorld) particleWorld.recount();
+}
+
+function drawGravityWells(time) {
+  for (const well of gravityWells) {
+    const center = worldToScreen(well.x, well.y);
+    const radius = well.radius * view.scale;
+    const fadeIn = Math.min(1, well.age / 0.35);
+    const fadeOut = Math.min(1, (well.life - well.age) / 1.1);
+    const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
+    const spin = time * 0.00075 + well.age * 0.8;
+    ctx.save();
+    ctx.translate(center.x, center.y);
+    ctx.globalAlpha = alpha;
+
+    const glow = ctx.createRadialGradient(0, 0, radius * 0.035, 0, 0, radius);
+    glow.addColorStop(0, "rgba(2, 3, 12, 0.98)");
+    glow.addColorStop(0.22, "rgba(13, 10, 31, 0.78)");
+    glow.addColorStop(0.58, "rgba(74, 48, 112, 0.22)");
+    glow.addColorStop(1, "rgba(74, 48, 112, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let ring = 0; ring < 3; ring++) {
+      ctx.save();
+      ctx.rotate(spin * (ring % 2 ? -1 : 1) + ring * 1.7);
+      ctx.strokeStyle = ring === 1 ? "rgba(190, 164, 255, 0.72)" : "rgba(112, 202, 235, 0.46)";
+      ctx.lineWidth = Math.max(1, view.scale * (ring === 1 ? 0.055 : 0.035));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, radius * (0.35 + ring * 0.09), radius * (0.105 + ring * 0.025), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.fillStyle = "#02030a";
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(3, radius * 0.13), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(224, 211, 255, 0.82)";
+    ctx.lineWidth = Math.max(1, view.scale * 0.045);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, radius * 0.22, radius * 0.065, spin * 0.3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function draw(time) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.save();
@@ -1176,6 +1259,7 @@ function draw(time) {
   drawGround();
   drawEarthquakeFocus();
   drawWater(time);
+  drawGravityWells(time);
   if (atmosphere) atmosphere.draw(ctx, viewWidth, viewHeight, view, worldToScreen, view.scale);
   for (const entry of entries) if (entry.kind !== "npc") drawEntry(entry);
   drawPlaneCrashEffects();
@@ -1784,6 +1868,7 @@ function frame(time) {
     while (accumulator >= 1 / 60) {
       updateNPCs(1 / 60);
       updateBlueImpactEffects(1 / 60);
+      updateGravityWells(1 / 60);
       currentGroundMotion = advanceEarthquake(1 / 60);
       if (atmosphere) atmosphere.step(entries, 1 / 60);
       applyBuoyancy();
@@ -1891,6 +1976,13 @@ canvas.addEventListener("pointerdown", event => {
   if (event.button !== 0) return;
   const point = screenToWorld(event.clientX, event.clientY);
   const hit = pickEntry(point);
+  if (activeGravityWellTool) {
+    gravityWells.push({ x: point.x, y: point.y, age: 0, life: 9, radius: 5.2 });
+    toast("Anomalía de antimateria activada · atrae partículas sueltas");
+    pointerState = null;
+    canvas.setPointerCapture(event.pointerId);
+    return;
+  }
   if (activeMatterTool && softMatter) {
     const nodeHit = softMatter.pickNode(point.x, point.y, 0.72);
     if (activeMatterTool === "heat") {
@@ -2083,6 +2175,8 @@ if (structureDebugButton) structureDebugButton.addEventListener("click", () => {
 
 document.querySelectorAll("[data-matter-tool]").forEach(button => button.addEventListener("click", () => {
   const tool = button.dataset.matterTool;
+  activeGravityWellTool = false;
+  document.querySelector("#antimatter-well-tool")?.classList.remove("active");
   activeMatterTool = activeMatterTool === tool ? null : tool;
   if (activeMatterTool) {
     showStructureDebug = true;
@@ -2098,8 +2192,29 @@ document.querySelectorAll("[data-matter-tool]").forEach(button => button.addEven
   document.querySelectorAll("[data-matter-tool]").forEach(item => item.classList.toggle("active", item.dataset.matterTool === activeMatterTool));
   toast(activeMatterTool ? "Herramienta de materia: " + button.textContent.trim() : "Herramienta desactivada");
 }));
+const antimatterWellButton = document.querySelector("#antimatter-well-tool");
+if (antimatterWellButton) antimatterWellButton.addEventListener("click", () => {
+  activeGravityWellTool = !activeGravityWellTool;
+  if (activeGravityWellTool) {
+    activeMatterTool = null;
+    activeParticleTool = null;
+    particleWorld?.setEmitter(null);
+    document.querySelectorAll("[data-matter-tool], [data-particle-tool]").forEach(item => item.classList.remove("active"));
+    if (activeWorld === "ocean") {
+      activeSeaTool = "select";
+      document.querySelectorAll("[data-sea-tool]").forEach(item => item.classList.toggle("active", item.dataset.seaTool === "select"));
+    }
+  }
+  antimatterWellButton.classList.toggle("active", activeGravityWellTool);
+  toast(activeGravityWellTool
+    ? "Anomalía activa · haz clic en el escenario para colocarla"
+    : "Anomalía desactivada");
+});
+
 document.querySelectorAll("[data-particle-tool]").forEach(button => button.addEventListener("click", () => {
   const tool = button.dataset.particleTool;
+  activeGravityWellTool = false;
+  document.querySelector("#antimatter-well-tool")?.classList.remove("active");
   if (tool === "clear") {
     if (particleWorld) particleWorld.clear();
     particleWorld?.setEmitter(null);
@@ -2135,6 +2250,8 @@ document.querySelectorAll("[data-sea-tool]").forEach(button => button.addEventLi
   activeParticleTool = null;
   particleWorld?.setEmitter(null);
   document.querySelectorAll("[data-particle-tool]").forEach(item => item.classList.remove("active"));
+  activeGravityWellTool = false;
+  document.querySelector("#antimatter-well-tool")?.classList.remove("active");
   activeMatterTool = null;
   document.querySelectorAll("[data-matter-tool]").forEach(item => item.classList.remove("active"));
   activeSeaTool = button.dataset.seaTool;
