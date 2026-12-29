@@ -82,8 +82,10 @@
         <button id="tsunami-btn" class="tool disaster-tool"><span>🌊</span> Maremoto</button>
         <label class="setting-label" for="disaster-intensity">Intensidad <output id="disaster-value">70%</output></label>
         <input id="disaster-intensity" type="range" min="20" max="100" step="5" value="70">
-        <label class="setting-label" for="earthquake-depth">Profundidad del foco <output id="earthquake-depth-value">10 km · superficial</output></label>
-        <input id="earthquake-depth" type="range" min="0" max="700" step="5" value="10">
+        <label class="setting-label" for="earthquake-depth-type">Tipo de terremoto</label>
+<select id="earthquake-depth-type" class="sea-select"><option value="superficial">Superficial · 0–70 km</option><option value="intermedio">Intermedio · 71–300 km</option><option value="profundo">Profundo · 301–700 km</option></select>
+<label class="setting-label" for="earthquake-depth">Profundidad exacta <output id="earthquake-depth-value">500 km · profundo</output></label>
+<input id="earthquake-depth" type="range" min="0" max="700" step="5" value="500">
         <p class="hint">0–70 km: superficial · 70–300 km: intermedio · 300–700 km: profundo. El foco se dibuja bajo el epicentro; la sacudida disminuye con la profundidad y la distancia.</p>
 
         <p class="hint">Los sismos generan ondas desde un foco subterráneo. La profundidad y la distancia modifican la sacudida recibida; los pisos altos amplifican la respuesta estructural. El maremoto genera una ola larga en el escenario marino.</p>
