@@ -1697,7 +1697,28 @@ function updateFireEffects(dt) {
     if (!group.structure || group.structure.removed) { group.fireLevel = 0; continue; }
     let active = 0;
     for (const node of group.structure.nodes) {
-      const intensity = node.fireIntensity || 0;
+      let surfaceIntensity = node.surfaceFireIntensity || 0;
+      if (surfaceIntensity > 0) {
+        surfaceIntensity = Math.max(0, surfaceIntensity - dt * 0.018);
+        node.surfaceFireIntensity = surfaceIntensity;
+        if (surfaceIntensity > 0.12) {
+          node.surfaceFireSpreadTimer = (node.surfaceFireSpreadTimer || 0) - dt;
+          if (node.surfaceFireSpreadTimer <= 0) {
+            node.surfaceFireSpreadTimer = 0.42 + Math.random() * 0.48;
+            if (Math.random() < 0.24) {
+              const candidates = node.neighbors.filter(neighbor =>
+                neighbor && !neighbor.removed && (neighbor.surfaceFireIntensity || 0) < 0.12
+              );
+              if (candidates.length) {
+                const next = candidates[Math.floor(Math.random() * candidates.length)];
+                next.surfaceFireIntensity = 0.3 + Math.random() * 0.28;
+                next.surfaceFireSpreadTimer = 0.45;
+              }
+            }
+          }
+        }
+      }
+      const intensity = Math.max(node.fireIntensity || 0, surfaceIntensity);
       if (intensity <= 0.03) continue;
       active++;
       node.fireSmokeTimer -= dt;
@@ -1742,7 +1763,7 @@ function drawFireEffects(time) {
   for (const group of buildingGroups) {
     if (!group.structure || group.structure.removed) continue;
     for (const node of group.structure.nodes) {
-      const intensity = node.fireIntensity || 0;
+      const intensity = Math.max(node.fireIntensity || 0, node.surfaceFireIntensity || 0);
       if (intensity <= 0.12) continue;
       const p = worldToScreen(node.x, node.y);
       const radius = Math.max(2, view.scale * 0.12 * intensity * flicker);
