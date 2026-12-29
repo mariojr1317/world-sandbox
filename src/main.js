@@ -988,8 +988,8 @@ function drawEntry(entry) {
   ctx.translate(screen.x, screen.y);
   ctx.rotate(-angle);
   if (entry.kind === "plane") {
-    ctx.fillStyle = "#f2f4f1";
-    ctx.strokeStyle = "#42596b";
+    ctx.fillStyle = entry.crashed ? "#69727a" : "#f2f4f1";
+    ctx.strokeStyle = entry.crashed ? "#29343b" : "#42596b";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(-w * 0.49, 0);
