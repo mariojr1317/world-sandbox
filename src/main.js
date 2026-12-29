@@ -39,6 +39,7 @@ let buildingGroups = [];
 let pendingImpacts = [];
 let pendingPlaneCrashes = [];
 let planeCrashEffects = [];
+let fireSmokeParticles = [];
 let toastTimer = 0;
 let view = { x: 0, y: 5.1, scale: 34 };
 let viewWidth = 0;
@@ -96,8 +97,9 @@ function makeGround(y) {
 
 function makeBuilding(x = 8.5, floors = 7, columns = 6) {
   const spacing = 0.76;
+  const floorHeight = 2.8;
   const width = (columns + 1) * spacing;
-  const height = (floors + 1) * spacing;
+  const height = (floors + 1) * floorHeight;
   const centerX = x + width * 0.5;
   const structure = softMatter.createBuildingStructure(centerX, 0, columns, floors);
   if (!structure) {
@@ -106,7 +108,7 @@ function makeBuilding(x = 8.5, floors = 7, columns = 6) {
   }
   const body = world.createKinematicBody({ position: V(centerX, height * 0.5) });
   body.createFixture(new P.Box(width * 0.5, height * 0.5), { isSensor: true });
-  const group = { label: "Edificio", parts: [], x, floors, columns, structure };
+  const group = { label: "Edificio", parts: [], x, floors, columns, width, height, centerX, baseY: 0, floorHeight, structure, fireLevel: 0 };
   const entry = addEntry(body, {
     kind: "building",
     label: "Edificio",
@@ -153,10 +155,20 @@ function makeCrate(x = 0, y = 9) {
   return addEntry(body, { kind: "crate", label: "Caja física", color: "#c88c4b", width: 1.3, height: 1.3 });
 }
 
-function makeNPC(x = 1, y = 1.2) {
-  const body = world.createDynamicBody({ position: V(x, y), fixedRotation: true, linearDamping: 1.5 });
-  body.createFixture(new P.Circle(0.27), { density: 0.8, friction: 0.5 });
-  return addEntry(body, { kind: "npc", label: "Persona", color: "#e6b77d", width: 0.65, height: 1.2, walkDirection: Math.random() < 0.5 ? -1 : 1, walkTimer: 1 + Math.random() * 3 });
+function makeNPC(x = 1, y = 0.86) {
+  // Escala aproximada en metros: altura humana 1,72 m y anchura 0,46 m.
+  const body = world.createDynamicBody({ position: V(x, y), fixedRotation: true, linearDamping: 2.2 });
+  body.createFixture(new P.Box(0.21, 0.68, V(0, -0.12)), { density: 0.72, friction: 0.62 });
+  body.createFixture(new P.Circle(V(0, 0.69), 0.17), { density: 0.42, friction: 0.4 });
+  const direction = Math.random() < 0.5 ? -1 : 1;
+  return addEntry(body, {
+    kind: "npc", label: "Persona", color: "#e6b77d", width: 0.46, height: 1.72,
+    walkDirection: direction, walkTimer: 1 + Math.random() * 3,
+    aiState: "wandering", thought: "Explorando", thinkTimer: 1 + Math.random() * 2,
+    targetBuilding: null, insideBuilding: null, floorLevel: 0, targetFloor: 0,
+    health: 100, dead: false, airborne: false, fallPeakY: y,
+    maxDownwardSpeed: 0, smokeExposure: 0
+  });
 }
 
 function buildCity() {
@@ -244,6 +256,7 @@ function clearWorld() {
   pendingImpacts = [];
   pendingPlaneCrashes = [];
   planeCrashEffects = [];
+  fireSmokeParticles = [];
   selected = null;
   showSelection(null);
   updateCount();
@@ -472,6 +485,14 @@ function updateInspector() {
     const flooded = selected.compartments.reduce((sum, c) => sum + c.water, 0) / selected.compartments.length;
     document.querySelector("#selection-detail").textContent = "Inundación: " + Math.round(flooded * 100) + "% · Vías abiertas: " + selected.compartments.filter(c => c.leak > 0).length;
     document.querySelector("#flood-readout").textContent = Math.round(flooded * 100) + "%";
+  } else if (selected.kind === "npc") {
+    const states = {
+      wandering: "Explorando", approach: "Buscando entrada", inside: "Dentro del edificio",
+      stairs: "Usando escaleras", leaving: "Saliendo", evacuating: "Evacuando",
+      flee: "Alejándose del peligro", falling: "Cayendo", dead: "Sin vida"
+    };
+    document.querySelector("#selection-detail").textContent = (selected.dead ? "Sin vida" : (states[selected.aiState] || "Decidiendo")) +
+      " · Salud: " + Math.round(selected.health) + "%";
   }
   state.className = moving ? "" : "good";
   document.querySelector("#coordinates").textContent = "X: " + p.x.toFixed(1) + " · Y: " + p.y.toFixed(1);
@@ -519,7 +540,7 @@ function spawn(type) {
   } else if (type === "ship") {
     entry = makeShip(view.x, activeWorld === "ocean" ? 2.5 : 4.5);
   } else if (type === "npc") {
-    entry = makeNPC(view.x, 1.2);
+    entry = makeNPC(view.x, 0.86);
   } else if (type === "soft") {
     if (activeWorld === "ocean") softMatter.createFloatingMesh(view.x + 1, Math.max(0.2, ocean ? ocean.seaLevel + 0.25 : 0.25));
     else softMatter.createSoilPatch(view.x - 1, 0.5, 8, 4);
@@ -776,14 +797,27 @@ function drawEntry(entry) {
       }
     }
   } else if (entry.kind === "npc") {
-    ctx.fillStyle = "#354b5e";
-    ctx.beginPath();
-    ctx.roundRect(-w * 0.22, -h * 0.05, w * 0.44, h * 0.48, w * 0.1);
-    ctx.fill();
-    ctx.fillStyle = "#e8b985";
-    ctx.beginPath(); ctx.arc(0, -h * 0.34, w * 0.22, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "#263a4c"; ctx.lineWidth = Math.max(2, w * 0.07);
-    ctx.beginPath(); ctx.moveTo(-w * 0.1, h * 0.42); ctx.lineTo(-w * 0.16, h * 0.5); ctx.moveTo(w * 0.1, h * 0.42); ctx.lineTo(w * 0.16, h * 0.5); ctx.stroke();
+    if (entry.dead) {
+      // Silueta tumbada: consecuencia visible, sin sangre ni lesiones gráficas.
+      ctx.save(); ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = "#59656b";
+      ctx.beginPath(); ctx.roundRect(-h * 0.31, -w * 0.17, h * 0.62, w * 0.34, w * 0.12); ctx.fill();
+      ctx.fillStyle = "#8c9699";
+      ctx.beginPath(); ctx.arc(-h * 0.39, 0, w * 0.17, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "#354b5e";
+      ctx.beginPath(); ctx.roundRect(-w * 0.22, -h * 0.23, w * 0.44, h * 0.43, w * 0.09); ctx.fill();
+      ctx.fillStyle = "#e8b985";
+      ctx.beginPath(); ctx.arc(0, -h * 0.37, w * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#263a4c"; ctx.lineWidth = Math.max(1.5, w * 0.12);
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.19, -h * 0.12); ctx.lineTo(-w * 0.31, h * 0.13);
+      ctx.moveTo(w * 0.19, -h * 0.12); ctx.lineTo(w * 0.31, h * 0.13);
+      ctx.moveTo(-w * 0.1, h * 0.18); ctx.lineTo(-w * 0.13, h * 0.49);
+      ctx.moveTo(w * 0.1, h * 0.18); ctx.lineTo(w * 0.13, h * 0.49);
+      ctx.stroke();
+    }
   } else if (entry.kind === "landmark") {
     const facade = ctx.createLinearGradient(-w/2,0,w/2,0);
     facade.addColorStop(0,"#607987"); facade.addColorStop(0.5,"#d0dce0"); facade.addColorStop(1,"#718995");
@@ -883,10 +917,12 @@ function draw(time) {
   drawEarthquakeFocus();
   drawWater(time);
   if (atmosphere) atmosphere.draw(ctx, viewWidth, viewHeight, view, worldToScreen, view.scale);
-  for (const entry of entries) drawEntry(entry);
+  for (const entry of entries) if (entry.kind !== "npc") drawEntry(entry);
   drawPlaneCrashEffects();
   if (particleWorld) particleWorld.draw(ctx, worldToScreen, view.scale);
   if (softMatter) softMatter.draw(ctx, worldToScreen, view.scale, showStructureDebug);
+  drawFireEffects(time);
+  for (const entry of entries) if (entry.kind === "npc") drawEntry(entry);
   drawSoftStructureSelection();
   ctx.restore();
 }
@@ -989,16 +1025,331 @@ function triggerTsunami() {
   toast("Maremoto generado · ola de " + event.amplitude.toFixed(1) + " m avanzando por el mar");
 }
 
+function killNPC(entry, reason) {
+  if (!entry || entry.dead || entry.removed) return;
+  entry.dead = true;
+  entry.aiState = "dead";
+  entry.thought = "Sin vida";
+  entry.deathReason = reason;
+  entry.health = 0;
+  entry.insideBuilding = null;
+  entry.targetBuilding = null;
+  entry.body.setGravityScale(0);
+  entry.body.setLinearVelocity(V(0, 0));
+  entry.body.setAngularVelocity(0);
+  entry.body.setType("static");
+  if (selected === entry) updateInspector();
+  toast(reason === "caída de gran altura"
+    ? "Una persona murió por el impacto de una caída · efecto no gráfico"
+    : "Una persona murió por exposición al humo · efecto no gráfico");
+}
+
+function buildingFloorIntact(group, level) {
+  if (!group || !group.structure || group.structure.removed) return false;
+  const structure = group.structure;
+  const row = Math.min(structure.rows - 2, (structure.visual.foundationRows || 0) + Math.max(0, level) * 2);
+  const beams = structure.springs.filter(spring =>
+    spring.kind === "structural" && spring.a.row === row && spring.b.row === row
+  );
+  if (!beams.length) return true;
+  return beams.filter(spring => spring.broken).length / beams.length < 0.55;
+}
+
+function leaveBuilding(entry, group, flee = false) {
+  const door = group.structure.visual.doorway;
+  const direction = entry.exitDirection || entry.walkDirection || 1;
+  entry.insideBuilding = null;
+  entry.targetBuilding = null;
+  entry.floorLevel = 0;
+  entry.aiState = flee ? "flee" : "wandering";
+  entry.thought = flee ? "Alejándose del peligro" : "Volviendo a explorar";
+  entry.thinkTimer = flee ? 2.8 : 1.5;
+  entry.body.setGravityScale(1);
+  entry.body.setTransform(V(door.x + direction * 0.58, door.baseY + entry.height * 0.5), 0);
+  entry.body.setLinearVelocity(V(direction * (flee ? 1.25 : 0.75), 0));
+  entry.walkDirection = direction;
+}
+
 function updateNPCs(dt) {
+  const groundY = activeWorld === "ocean" ? -8 : 0;
   for (const entry of entries) {
-    if (entry.kind !== "npc" || entry.removed || entry === selected) continue;
-    entry.walkTimer -= dt;
-    if (entry.walkTimer <= 0) {
-      entry.walkDirection *= -1;
-      entry.walkTimer = 1.5 + Math.random() * 3.5;
+    if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
+    const body = entry.body;
+    let position = body.getPosition();
+    let velocity = body.getLinearVelocity();
+
+    // Registrar la trayectoria de caída antes de que el contacto reduzca la velocidad.
+    if (activeWorld === "city" && !entry.insideBuilding) {
+      const feet = position.y - entry.height * 0.5;
+      const grounded = feet <= groundY + 0.16 && Math.abs(velocity.y) < 1.25;
+      if (!grounded && (velocity.y < -0.75 || entry.airborne)) {
+        if (!entry.airborne) {
+          entry.airborne = true;
+          entry.fallPeakY = position.y;
+          entry.maxDownwardSpeed = 0;
+        }
+        entry.fallPeakY = Math.max(entry.fallPeakY, position.y);
+        entry.maxDownwardSpeed = Math.max(entry.maxDownwardSpeed, -velocity.y);
+      }
+      if (grounded && entry.airborne) {
+        const drop = entry.fallPeakY - position.y;
+        if (drop >= 4.5 && entry.maxDownwardSpeed >= 7.5) {
+          killNPC(entry, "caída de gran altura");
+          continue;
+        }
+        entry.airborne = false;
+        entry.fallPeakY = position.y;
+        entry.maxDownwardSpeed = 0;
+      }
     }
-    const v = entry.body.getLinearVelocity();
-    if (Math.abs(v.x) < 1.2) entry.body.setLinearVelocity(V(entry.walkDirection * 0.6, v.y));
+
+    // Si se rompe el piso que pisan, vuelven a la física dinámica y pueden caer.
+    if (entry.insideBuilding && !buildingFloorIntact(entry.insideBuilding, entry.floorLevel)) {
+      body.setGravityScale(1);
+      entry.insideBuilding = null;
+      entry.aiState = "falling";
+      entry.thought = "Perdió el apoyo";
+      entry.airborne = true;
+      entry.fallPeakY = position.y;
+      entry.maxDownwardSpeed = 0;
+      position = body.getPosition();
+      velocity = body.getLinearVelocity();
+    }
+
+    const group = entry.insideBuilding;
+    if (group && group.structure && !group.structure.removed) {
+      const door = group.structure.visual.doorway;
+      const floorHeight = group.floorHeight || 2.8;
+      const stairX = group.centerX + group.width * 0.29;
+      entry.thinkTimer -= dt;
+      if (group.fireLevel > 0.015) {
+        entry.aiState = "evacuating";
+        entry.thought = "Busca una salida por el humo";
+        entry.health = Math.max(0, entry.health - dt * (2.5 + group.fireLevel * 18));
+      }
+      if (entry.health <= 0) {
+        killNPC(entry, "exposición al humo");
+        continue;
+      }
+      position = body.getPosition();
+      const floorY = door.baseY + entry.floorLevel * floorHeight + entry.height * 0.5;
+
+      if (entry.aiState === "evacuating" || entry.aiState === "leaving") {
+        if (entry.floorLevel > 0) {
+          const targetY = door.baseY + (entry.floorLevel - 1) * floorHeight + entry.height * 0.5;
+          const dx = stairX - position.x, dy = targetY - position.y;
+          body.setLinearVelocity(V(
+            Math.abs(dx) > 0.18 ? Math.sign(dx) * 1.0 : 0,
+            Math.abs(dx) <= 0.18 ? clamp(dy * 1.8, -1.35, 1.35) : 0
+          ));
+          if (Math.abs(dx) <= 0.18 && Math.abs(dy) < 0.16) {
+            entry.floorLevel--;
+            body.setTransform(V(stairX, targetY), 0);
+          }
+        } else {
+          const dx = door.x - position.x;
+          body.setLinearVelocity(V(Math.abs(dx) > 0.22 ? Math.sign(dx) * 1.0 : 0, clamp((floorY - position.y) * 1.4, -0.7, 0.7)));
+          if (Math.abs(dx) < 0.22) {
+            entry.exitDirection = entry.aiState === "evacuating" ? (position.x >= group.centerX ? 1 : -1) : entry.walkDirection;
+            leaveBuilding(entry, group, entry.aiState === "evacuating");
+          }
+        }
+      } else if (entry.aiState === "stairs") {
+        const targetY = door.baseY + entry.targetFloor * floorHeight + entry.height * 0.5;
+        const dx = stairX - position.x, dy = targetY - position.y;
+        body.setLinearVelocity(V(
+          Math.abs(dx) > 0.18 ? Math.sign(dx) * 0.85 : 0,
+          Math.abs(dx) <= 0.18 ? clamp(dy * 1.5, -1.1, 1.1) : 0
+        ));
+        if (Math.abs(dx) <= 0.18 && Math.abs(dy) < 0.16) {
+          entry.floorLevel = entry.targetFloor;
+          entry.aiState = "inside";
+          entry.thought = "Explorando una planta";
+          entry.thinkTimer = 4 + Math.random() * 8;
+          body.setTransform(V(stairX, targetY), 0);
+        }
+      } else {
+        const left = group.x + 0.34, right = group.x + group.width - 0.34;
+        if (position.x < left || position.x > right) entry.walkDirection *= -1;
+        if (entry.thinkTimer <= 0) {
+          if (entry.floorLevel < Math.min(group.floors - 1, 6) && Math.random() < 0.28) {
+            entry.targetFloor = entry.floorLevel + 1;
+            entry.aiState = "stairs";
+            entry.thought = "Subiendo por las escaleras";
+          } else if (Math.random() < 0.2) {
+            entry.aiState = "leaving";
+            entry.thought = "Decidió salir";
+          } else {
+            entry.walkDirection *= -1;
+            entry.thinkTimer = 4 + Math.random() * 8;
+            entry.thought = "Recorriendo el interior";
+          }
+        }
+        body.setLinearVelocity(V(entry.walkDirection * 0.62, clamp((floorY - position.y) * 1.5, -0.55, 0.55)));
+      }
+      continue;
+    }
+
+    entry.thinkTimer -= dt;
+    position = body.getPosition();
+    velocity = body.getLinearVelocity();
+    if (entry.aiState === "approach") {
+      const target = entry.targetBuilding;
+      if (!target || !target.structure || target.structure.removed || target.fireLevel > 0.015) {
+        entry.aiState = "wandering";
+        entry.targetBuilding = null;
+        entry.thinkTimer = 1;
+      } else {
+        const door = target.structure.visual.doorway;
+        const dx = door.x - position.x;
+        const direction = Math.sign(dx) || entry.walkDirection;
+        body.setLinearVelocity(V(direction * 0.88, velocity.y));
+        if (Math.abs(dx) < 0.22 && Math.abs(position.y - (door.baseY + entry.height * 0.5)) < 0.6) {
+          entry.insideBuilding = target;
+          entry.floorLevel = 0;
+          entry.aiState = "inside";
+          entry.thought = "Entró al edificio";
+          entry.thinkTimer = 4 + Math.random() * 8;
+          body.setGravityScale(0);
+          body.setTransform(V(door.x + direction * 0.57, door.baseY + entry.height * 0.5), 0);
+          body.setLinearVelocity(V(direction * 0.4, 0));
+        }
+        continue;
+      }
+    }
+
+    if (entry.aiState === "flee") {
+      if (entry.thinkTimer <= 0) {
+        entry.aiState = "wandering";
+        entry.thought = "Explorando";
+      } else {
+        body.setLinearVelocity(V(entry.walkDirection * 1.05, velocity.y));
+        continue;
+      }
+    }
+
+    if (entry.thinkTimer <= 0) {
+      entry.thinkTimer = 1.8 + Math.random() * 3.2;
+      entry.walkDirection = Math.random() < 0.5 ? -1 : 1;
+      entry.thought = "Decidiendo qué hacer";
+      if (activeWorld === "city") {
+        let nearest = null, nearestDistance = Infinity;
+        for (const candidate of buildingGroups) {
+          if (!candidate.structure || candidate.structure.removed || candidate.fireLevel > 0.015) continue;
+          const door = candidate.structure.visual.doorway;
+          const distance = Math.hypot(door.x - position.x, door.baseY - (position.y - entry.height * 0.5));
+          if (distance < nearestDistance) { nearestDistance = distance; nearest = candidate; }
+        }
+        if (nearest && nearestDistance < 5.5 && Math.random() < 0.34) {
+          entry.targetBuilding = nearest;
+          entry.aiState = "approach";
+          entry.thought = "Quiere entrar en un edificio";
+          continue;
+        }
+      }
+    }
+
+    // La fachada bloquea el paso salvo por el hueco de la puerta.
+    if (activeWorld === "city") {
+      const feet = position.y - entry.height * 0.5, head = position.y + entry.height * 0.5;
+      let blocked = false;
+      for (const candidate of buildingGroups) {
+        if (!candidate.structure || candidate.structure.removed) continue;
+        const door = candidate.structure.visual.doorway;
+        const left = candidate.x, right = candidate.x + candidate.width;
+        const overlaps = position.x + entry.width * 0.5 > left && position.x - entry.width * 0.5 < right &&
+          head > door.baseY && feet < door.baseY + door.height;
+        const atDoor = feet <= door.baseY + 0.12 &&
+          Math.abs(position.x - door.x) < Math.max(0, door.width * 0.5 - entry.width * 0.5 + 0.04);
+        if (overlaps && !atDoor) {
+          const push = position.x >= candidate.centerX ? 1 : -1;
+          body.setTransform(V(push > 0 ? right + entry.width * 0.5 + 0.02 : left - entry.width * 0.5 - 0.02, position.y), 0);
+          entry.walkDirection = push;
+          body.setLinearVelocity(V(push * 0.35, velocity.y));
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      for (const candidate of buildingGroups) {
+        if (candidate.fireLevel <= 0.015) continue;
+        const near = Math.abs(position.x - candidate.centerX) < candidate.width * 0.5 + 1.1 &&
+          position.y < candidate.baseY + 2.8;
+        if (near) {
+          entry.walkDirection = position.x >= candidate.centerX ? 1 : -1;
+          entry.aiState = "flee";
+          entry.thinkTimer = 3.2;
+          entry.thought = "Se aleja del incendio";
+          break;
+        }
+      }
+    }
+    body.setLinearVelocity(V(entry.walkDirection * 0.72, velocity.y));
+  }
+}
+
+function updateFireEffects(dt) {
+  for (const group of buildingGroups) {
+    if (!group.structure || group.structure.removed) { group.fireLevel = 0; continue; }
+    let active = 0;
+    for (const node of group.structure.nodes) {
+      const intensity = node.fireIntensity || 0;
+      if (intensity <= 0.03) continue;
+      active++;
+      node.fireSmokeTimer -= dt;
+      if (node.fireSmokeTimer <= 0 && fireSmokeParticles.length < 360) {
+        const air = atmosphere ? atmosphere.windAt(node.x, node.y) : { x: 0, y: 0 };
+        fireSmokeParticles.push({
+          x: node.x + (Math.random() - 0.5) * 0.16,
+          y: node.y + 0.12,
+          vx: air.x * 0.045 + (Math.random() - 0.5) * 0.18,
+          vy: 0.45 + Math.random() * 0.55,
+          radius: 0.09 + Math.random() * 0.11,
+          age: 0, life: 3.8 + Math.random() * 2.2
+        });
+        node.fireSmokeTimer = 0.22 + Math.random() * 0.35;
+      }
+    }
+    group.fireLevel = clamp(active / 7, 0, 1);
+  }
+  for (const smoke of fireSmokeParticles) {
+    smoke.age += dt;
+    const air = atmosphere ? atmosphere.windAt(smoke.x, smoke.y) : { x: 0, y: 0 };
+    smoke.vx += (air.x * 0.025 - smoke.vx * 0.18) * dt;
+    smoke.vy += 0.12 * dt;
+    smoke.x += smoke.vx * dt;
+    smoke.y += smoke.vy * dt;
+    smoke.radius += dt * 0.09;
+  }
+  fireSmokeParticles = fireSmokeParticles.filter(smoke => smoke.age < smoke.life);
+}
+
+function drawFireEffects(time) {
+  for (const smoke of fireSmokeParticles) {
+    const fade = Math.max(0, 1 - smoke.age / smoke.life);
+    const p = worldToScreen(smoke.x, smoke.y);
+    ctx.save();
+    ctx.globalAlpha = fade * 0.36;
+    ctx.fillStyle = "#4c5559";
+    ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(2, smoke.radius * view.scale), 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  const flicker = 0.82 + Math.sin(time * 0.018) * 0.12;
+  for (const group of buildingGroups) {
+    if (!group.structure || group.structure.removed) continue;
+    for (const node of group.structure.nodes) {
+      const intensity = node.fireIntensity || 0;
+      if (intensity <= 0.12) continue;
+      const p = worldToScreen(node.x, node.y);
+      const radius = Math.max(2, view.scale * 0.12 * intensity * flicker);
+      ctx.save();
+      ctx.globalAlpha = clamp(intensity, 0, 1);
+      ctx.fillStyle = "#ffb34e";
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, radius * 0.72, radius * 1.45, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#f06b36";
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + radius * 0.22, radius * 0.45, radius, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
   }
 }
 
@@ -1049,6 +1400,7 @@ function frame(time) {
         });
         syncSoftStructures();
       }
+      updateFireEffects(1 / 60);
       if (particleWorld) particleWorld.step(1 / 60, entries.concat(softMatter ? softMatter.getCollisionProxies() : []), {
         groundY: activeWorld === "ocean" ? -8 : 0,
         seabedY: activeWorld === "ocean" ? -8 : 0,
@@ -1122,6 +1474,9 @@ canvas.addEventListener("pointerdown", event => {
       const temp = Number(document.querySelector("#heat-temperature").value);
       const count = softMatter.applyHeatAt(point.x, point.y, 1.65, temp);
       toast(count ? "Calor aplicado a " + count + " partículas" : "Acerca la herramienta a una malla de partículas");
+    } else if (activeMatterTool === "fire") {
+      const count = softMatter.igniteAt(point.x, point.y, 1.15);
+      toast(count ? "Incendio iniciado · el fuego se propaga y debilita la estructura" : "Apunta a la estructura de un edificio");
     } else if (activeMatterTool === "cut") {
       const broken = softMatter.damageAt(point.x, point.y, 0.85, 1);
       toast(broken ? broken + " resortes desconectados" : "No hay resortes en ese punto");
