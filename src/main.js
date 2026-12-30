@@ -329,10 +329,9 @@ function makeNPC(x = 1, y = 0.86) {
   });
 }
 
-function makeHomeResident(home) {
-  if (!home || !home.structure || !home.structure.visual) return null;
+function assignNPCToHome(npc, home) {
+  if (!npc || !home || !home.structure || !home.structure.visual) return false;
   const doorway = home.structure.visual.doorway;
-  const npc = makeNPC(doorway ? doorway.x : home.centerX, 0.86);
   home.isHome = true;
   home.residentName = npc.name;
   home.label = "Casa de " + npc.name;
@@ -344,6 +343,15 @@ function makeHomeResident(home) {
   npc.aiState = "inside";
   npc.thought = "Está en casa";
   npc.thinkTimer = 4 + Math.random() * 5;
+  if (doorway) npc.body.setTransform(V(doorway.x, 0.86), npc.body.getAngle());
+  return true;
+}
+
+function makeHomeResident(home) {
+  if (!home || !home.structure || !home.structure.visual) return null;
+  const doorway = home.structure.visual.doorway;
+  const npc = makeNPC(doorway ? doorway.x : home.centerX, 0.86);
+  assignNPCToHome(npc, home);
   return npc;
 }
 
@@ -869,6 +877,10 @@ function spawn(type) {
     entry = makeShip(view.x, activeWorld === "ocean" ? 2.5 : 4.5);
   } else if (type === "npc") {
     entry = makeNPC(view.x, 0.86);
+    if (activeWorld === "city") {
+      const home = makeBuilding(view.x - 1.52, 1, 3);
+      if (!assignNPCToHome(entry, home)) toast("Persona creada · no se pudo asignar una casa");
+    }
   } else if (type === "soft") {
     if (activeWorld === "ocean") softMatter.createFloatingMesh(view.x + 1, Math.max(0.2, ocean ? ocean.seaLevel + 0.25 : 0.25));
     else softMatter.createSoilPatch(view.x - 1, 0.5, 8, 4);
