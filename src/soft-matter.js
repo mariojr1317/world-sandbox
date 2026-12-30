@@ -600,7 +600,7 @@
       }
     }
 
-    _solveSprings(body, dt, env = {}, solverIterations = this.iterations) {
+    _solveSprings(body, dt, env = {}, solverIterations = this.iterations, updateSeismicFatigue = false) {
       for (const spring of body.springs) {
         if (spring.broken) continue;
         const a = spring.a, b = spring.b;
@@ -619,18 +619,24 @@
         const charWeakening = 1 - Math.max(a.char, b.char) * 0.76;
         const moistureWeakening = 1 - Math.min(a.moisture, b.moisture) * (body.material === "wood" ? 0.25 : 0.08);
         const weakening = temperatureWeakening * phaseWeakening * charWeakening * moistureWeakening;
-        const seismic = typeof env.seismicAccelerationAt === "function"
-          ? env.seismicAccelerationAt((a.x + b.x) * 0.5, (a.y + b.y) * 0.5)
-          : env.seismicAcceleration;
+        // La aceleración sísmica y la fatiga se calculan una vez por paso físico,
+        // no en cada iteración del solver estructural.
+        const seismic = updateSeismicFatigue
+          ? (typeof env.seismicAccelerationAt === "function"
+            ? env.seismicAccelerationAt((a.x + b.x) * 0.5, (a.y + b.y) * 0.5)
+            : env.seismicAcceleration)
+          : null;
         const seismicX = seismic ? (Number.isFinite(seismic.ax) ? seismic.ax : (seismic.x || 0)) : 0;
         const seismicY = seismic ? (Number.isFinite(seismic.ay) ? seismic.ay : (seismic.y || 0)) : 0;
         const seismicLoad = seismic ? clamp(Math.hypot(seismicX, seismicY) / 22, 0, 2) : 0;
-        // Repeated cyclic deformation accumulates fatigue; it is not an instant collapse switch.
-        if (seismicLoad > 0 && strain > 0.028) {
-          const materialFactor = spring.reinforced ? 0.58 : 1;
-          spring.seismicFatigue += dt * seismicLoad * (strain - 0.028) * 1.0 * materialFactor / Math.max(1, solverIterations);
-        } else {
-          spring.seismicFatigue = Math.max(0, spring.seismicFatigue - dt * 0.035);
+        // Repeated cyclic deformation accumulates fatigue without repeating expensive sampling.
+        if (updateSeismicFatigue) {
+          if (seismicLoad > 0 && strain > 0.028) {
+            const materialFactor = spring.reinforced ? 0.58 : 1;
+            spring.seismicFatigue += dt * seismicLoad * (strain - 0.028) * 1.0 * materialFactor;
+          } else {
+            spring.seismicFatigue = Math.max(0, spring.seismicFatigue - dt * 0.035);
+          }
         }
         let tensileLimit = spring.strength * weakening * 1.12;
         let compressionLimit = (spring.compressionStrength || spring.strength * 2.4) * weakening * 1.12;
@@ -764,7 +770,7 @@
           ? 28
           : this.iterations;
         for (let iteration = 0; iteration < solverIterations; iteration++) {
-          this._solveSprings(body, h, env, solverIterations);
+          this._solveSprings(body, h, env, solverIterations, iteration === solverIterations - 1);
         }
         for (const node of body.nodes) {
           if (node.removed) continue;
