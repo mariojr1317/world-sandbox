@@ -3270,3 +3270,5 @@ function init() {
   document.querySelector("#reset-btn").disabled = false;
   requestAnimationFrame(frame);
 }
+
+init();
