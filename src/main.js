@@ -45,6 +45,7 @@ let planeCrashEffects = [];
 // Accident fire remains attached to the aircraft wreck and never spreads to structures.
 let planeFireEffects = [];
 let fireSmokeParticles = [];
+let fireEmberParticles = []; // Brasas decorativas: no colisionan ni alteran materiales.
 let blueImpactEffects = [];
 let toastTimer = 0;
 let view = { x: 0, y: 5.1, scale: 34 };
@@ -248,7 +249,6 @@ function makePlane(x = -10, y = 7.5) {
   body.createFixture(new P.Box(2.0, 0.19), { density: 0.48, friction: 0.42, restitution: 0.08 });
   body.createFixture({ shape: new P.Box(0.62, 0.065, V(0.05, 0.17)), density: 0.18, friction: 0.4 });
   return addEntry(body, { kind: "plane", label: "Avión", color: "#e7edf0", width: 4.3, height: 0.82 });}
-
 function makeShip(x = 0, y = 2.3) {
   const material = SHIP_MATERIALS[selectedShipMaterial] || SHIP_MATERIALS.steel;
   const width = 5.46, height = 2.1;
@@ -422,6 +422,7 @@ function clearWorld() {
   planeFireEffects = [];
   gravityWells = [];
   fireSmokeParticles = [];
+  fireEmberParticles = [];
   selected = null;
   showSelection(null);
   updateCount();
@@ -497,8 +498,7 @@ function switchWorld(type) {
     toast("Escenario de ciudad 2D cargado");
   } else {
     buildOcean();    document.querySelector("#scene-name").textContent = "MAR / ESCENARIO 01";
-    activeSeaTool = "select";
-    document.querySelectorAll("[data-sea-tool]").forEach(button => button.classList.toggle("active", button.dataset.seaTool === "select"));
+    activeSeaTool = "select";    document.querySelectorAll("[data-sea-tool]").forEach(button => button.classList.toggle("active", button.dataset.seaTool === "select"));
     toast("Océano físico 2D cargado");
   }
   document.querySelectorAll("[data-world]").forEach(button => button.classList.toggle("active", button.dataset.world === type));
@@ -747,8 +747,7 @@ function drawPlaneCrashEffects() {
     ctx.translate(p.x, p.y);
     ctx.rotate(-(effect.angle || 0));    const flameSize = Math.max(3, view.scale * 0.16);
     for (let i = 0; i < 3; i++) {
-      const offset = (i - 1) * flameSize * 1.05;
-      ctx.globalAlpha = 0.86;
+      const offset = (i - 1) * flameSize * 1.05;      ctx.globalAlpha = 0.86;
       ctx.fillStyle = "#e66b35";
       ctx.beginPath();
       ctx.ellipse(offset, -flameSize * 0.17, flameSize * 0.48, flameSize * flicker, -0.18 * i, 0, Math.PI * 2);
@@ -997,8 +996,7 @@ function drawBackground() {
 function drawGround() {
   const groundY = (activeWorld === "ocean" ? -8 : 0) + (activeWorld === "city" && currentGroundMotion ? currentGroundMotion.y : 0);
   const p = worldToScreen(0, groundY);
-  const ground = ctx.createLinearGradient(0, p.y, 0, viewHeight);
-  if (activeWorld === "ocean") {
+  const ground = ctx.createLinearGradient(0, p.y, 0, viewHeight);  if (activeWorld === "ocean") {
     ground.addColorStop(0, "#82765f"); ground.addColorStop(1, "#4d5149");
   } else {
     ground.addColorStop(0, "#78866b"); ground.addColorStop(1, "#4b5a4e");
@@ -1248,7 +1246,6 @@ function drawEntry(entry) {
   }
   ctx.restore();
 }
-
 function drawSoftStructureSelection() {
   if (!selected || !selected.softBody || selected.softBody.removed) return;
   const nodes = selected.softBody.nodes;
@@ -1497,8 +1494,7 @@ function advanceEarthquake(dt) {
   if (event.elapsed >= event.duration + maxTravelDelay + 0.2) {
     earthquakeEvent = null;
     const zeroMotion = { x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0 };
-    zeroMotion.at = () => zeroMotion;
-    return zeroMotion;
+    zeroMotion.at = () => zeroMotion;    return zeroMotion;
   }
   const at = worldX => sampleEarthquakeMotion(event, worldX);
   const motion = at(view.x);
@@ -1747,8 +1743,7 @@ function rememberNPCFact(entry, fact) {
 }
 
 function npcHasMemory(entry, key) {
-  return !!(entry && Array.isArray(entry.memory) &&
-    entry.memory.some(memory => memory.key === key && memory.age < memory.ttl));
+  return !!(entry && Array.isArray(entry.memory) &&    entry.memory.some(memory => memory.key === key && memory.age < memory.ttl));
 }
 
 function observeNPCWorld(entry) {
@@ -1997,8 +1992,7 @@ function updateNPCCommunications(dt) {
     entry.moodTimer = Math.max(0, (entry.moodTimer || 0) - dt);
     if (entry.moodTimer <= 0 && entry.mood === "atento") entry.mood = "tranquilo";
     for (const memory of entry.memory || []) memory.age += dt;
-    entry.memory = (entry.memory || []).filter(memory => memory.age < memory.ttl);
-    if (entry.knownHazard) {
+    entry.memory = (entry.memory || []).filter(memory => memory.age < memory.ttl);    if (entry.knownHazard) {
       entry.knownHazard.age += dt;
       if (entry.knownHazard.age > 18) entry.knownHazard = null;
     }
@@ -2247,8 +2241,7 @@ function updateNPCs(dt) {
       } else if (entry.aiState === "stairs") {
         const ramp = group.physicsRamps && group.physicsRamps[entry.floorLevel];
         if (ramp) {
-          const dxToLower = ramp.lowerX - position.x;
-          const targetX = Math.abs(dxToLower) > 0.5 ? ramp.lowerX : ramp.upperX;
+          const dxToLower = ramp.lowerX - position.x;          const targetX = Math.abs(dxToLower) > 0.5 ? ramp.lowerX : ramp.upperX;
           driveNPC(entry, Math.sign(targetX - position.x), 1.0);
           if (position.y >= ramp.upperY - 0.55 &&
               Math.abs(position.x - ramp.upperX) < 1.05) {
@@ -2460,6 +2453,25 @@ function updateFireEffects(dt) {
         });
         node.fireSmokeTimer = 0.22 + Math.random() * 0.35;
       }
+
+      // Brasas visuales de corta duración; no tienen cuerpo físico ni dañan objetos.
+      if (intensity > 0.42 && fireEmberParticles.length < 180) {
+        if (!Number.isFinite(node.fireEmberTimer)) node.fireEmberTimer = Math.random() * 0.35;
+        node.fireEmberTimer -= dt;
+        if (node.fireEmberTimer <= 0) {
+          const air = atmosphere ? atmosphere.windAt(node.x, node.y) : { x: 0, y: 0 };
+          fireEmberParticles.push({
+            x: node.x + (Math.random() - 0.5) * 0.12,
+            y: node.y + 0.08,
+            vx: air.x * 0.035 + (Math.random() - 0.5) * 0.48,
+            vy: 0.65 + Math.random() * 1.05,
+            age: 0,
+            life: 0.55 + Math.random() * 0.85,
+            size: 1 + Math.random() * 1.5
+          });
+          node.fireEmberTimer = 0.18 + Math.random() * 0.42;
+        }
+      }
     }
 
     const group = groupByStructure.get(structure);
@@ -2480,6 +2492,16 @@ function updateFireEffects(dt) {
     smoke.radius += dt * 0.09;
   }
   fireSmokeParticles = fireSmokeParticles.filter(smoke => smoke.age < smoke.life);
+
+  for (const ember of fireEmberParticles) {
+    ember.age += dt;
+    const air = atmosphere ? atmosphere.windAt(ember.x, ember.y) : { x: 0, y: 0 };
+    ember.vx += (air.x * 0.045 - ember.vx * 0.10) * dt;
+    ember.vy -= 0.16 * dt;
+    ember.x += ember.vx * dt;
+    ember.y += ember.vy * dt;
+  }
+  fireEmberParticles = fireEmberParticles.filter(ember => ember.age < ember.life);
 }
 function updateNPCFireExposure(dt) {
   if (activeWorld !== "city") return;
@@ -2497,8 +2519,7 @@ function updateNPCFireExposure(dt) {
         const dx = node.x - p.x;
         const bodyBottom = p.y - 0.72;
         const bodyTop = p.y + 0.72;
-        const verticalGap = node.y < bodyBottom ? bodyBottom - node.y :
-          node.y > bodyTop ? node.y - bodyTop : 0;
+        const verticalGap = node.y < bodyBottom ? bodyBottom - node.y :          node.y > bodyTop ? node.y - bodyTop : 0;
         const distance = Math.hypot(dx, verticalGap);
         if (distance < nearestFlame) {
           nearestFlame = distance;
@@ -2529,35 +2550,122 @@ function updateNPCFireExposure(dt) {
 }
 
 function drawFireEffects(time) {
+  // Humo volumétrico suave con bordes transparentes y pequeñas variaciones de forma.
   for (const smoke of fireSmokeParticles) {
-    const fade = Math.max(0, 1 - smoke.age / smoke.life);
+    const progress = clamp(smoke.age / smoke.life, 0, 1);
+    const fade = Math.pow(1 - progress, 1.35);
     const p = worldToScreen(smoke.x, smoke.y);
+    const radius = Math.max(3, smoke.radius * view.scale);
+    const gradient = ctx.createRadialGradient(
+      p.x - radius * 0.12, p.y - radius * 0.12, radius * 0.04,
+      p.x, p.y, radius
+    );
+    gradient.addColorStop(0, "rgba(38, 43, 47, " + (fade * 0.30) + ")");
+    gradient.addColorStop(0.48, "rgba(67, 73, 77, " + (fade * 0.22) + ")");
+    gradient.addColorStop(0.82, "rgba(91, 97, 100, " + (fade * 0.10) + ")");
+    gradient.addColorStop(1, "rgba(100, 105, 108, 0)");
     ctx.save();
-    ctx.globalAlpha = fade * 0.36;
-    ctx.fillStyle = "#4c5559";
-    ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(2, smoke.radius * view.scale), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = fade * 0.09;
+    ctx.fillStyle = "#81888b";
+    ctx.beginPath();
+    ctx.ellipse(p.x - radius * 0.28, p.y + radius * 0.08, radius * 0.58, radius * 0.42, -0.25, 0, Math.PI * 2);
+    ctx.ellipse(p.x + radius * 0.25, p.y - radius * 0.12, radius * 0.50, radius * 0.38, 0.22, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
-  const flicker = 0.82 + Math.sin(time * 0.018) * 0.12;
   const structures = softMatter ? softMatter.bodies : [];
-  // Dibuja los incendios ambientales en cualquier malla; esto incluye cascos
-  // combustibles de madera y fachadas de edificios.
+  // Solo representa los incendios ambientales de las mallas. Las llamas son gráficas:
+  // no crean fuerzas, calor, colisiones ni nuevas fuentes de ignición.
   for (const structure of structures) {
     if (!structure || structure.removed) continue;
     for (const node of structure.nodes) {
       const intensity = Math.max(node.fireIntensity || 0, node.surfaceFireIntensity || 0);
       if (intensity <= 0.12) continue;
       const p = worldToScreen(node.x, node.y);
-      const radius = Math.max(2, view.scale * 0.12 * intensity * flicker);
+      if (p.x < -90 || p.x > viewWidth + 90 || p.y < -100 || p.y > viewHeight + 90) continue;
+
+      const alpha = clamp(intensity, 0, 1);
+      const phase = time * 0.012 + (node.row || 0) * 1.71 + (node.col || 0) * 2.37;
+      const flicker = 0.78 + Math.sin(phase) * 0.13 + Math.sin(phase * 1.83 + 0.7) * 0.09;
+      const height = Math.max(4, view.scale * (0.18 + intensity * 0.48) * flicker);
+      const width = Math.max(2.5, height * (0.34 + 0.08 * Math.sin(phase * 1.2)));
+
       ctx.save();
-      ctx.globalAlpha = clamp(intensity, 0, 1);
-      ctx.fillStyle = "#ffb34e";
-      ctx.beginPath(); ctx.ellipse(p.x, p.y, radius * 0.72, radius * 1.45, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#f06b36";
-      ctx.beginPath(); ctx.ellipse(p.x, p.y + radius * 0.22, radius * 0.45, radius, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = alpha;
+
+      // Resplandor cálido alrededor de la base.
+      const glowRadius = height * 1.55;
+      const glow = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, glowRadius);
+      glow.addColorStop(0, "rgba(255, 157, 55, 0.34)");
+      glow.addColorStop(0.42, "rgba(244, 91, 28, 0.16)");
+      glow.addColorStop(1, "rgba(232, 74, 20, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, glowRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(p.x, p.y);
+      const outer = ctx.createLinearGradient(0, height * 0.25, 0, -height);
+      outer.addColorStop(0, "#ffd36a");
+      outer.addColorStop(0.28, "#ff9b38");
+      outer.addColorStop(0.72, "#f05a24");
+      outer.addColorStop(1, "rgba(186, 48, 20, 0.08)");
+
+      // Silueta exterior irregular, con punta que cambia de posición en cada fotograma.
+      const lean = Math.sin(phase * 0.76) * width * 0.20;
+      ctx.fillStyle = outer;
+      ctx.beginPath();
+      ctx.moveTo(-width * 0.48, height * 0.20);
+      ctx.quadraticCurveTo(-width * 0.72, -height * 0.22, -width * 0.14 + lean * 0.25, -height * 0.72);
+      ctx.quadraticCurveTo(width * 0.04 + lean, -height * 1.18, width * 0.22 + lean, -height * 0.70);
+      ctx.quadraticCurveTo(width * 0.76, -height * 0.20, width * 0.46, height * 0.20);
+      ctx.quadraticCurveTo(0, height * 0.38, -width * 0.48, height * 0.20);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lengua interior más luminosa.
+      const inner = ctx.createLinearGradient(0, height * 0.16, 0, -height * 0.72);
+      inner.addColorStop(0, "#fff1a0");
+      inner.addColorStop(0.38, "#ffc04e");
+      inner.addColorStop(1, "rgba(255, 111, 33, 0.04)");
+      ctx.fillStyle = inner;
+      ctx.beginPath();
+      ctx.moveTo(-width * 0.25, height * 0.16);
+      ctx.quadraticCurveTo(-width * 0.34, -height * 0.24, -width * 0.02, -height * 0.60);
+      ctx.quadraticCurveTo(width * 0.18 + lean * 0.25, -height * 0.82, width * 0.24, -height * 0.28);
+      ctx.quadraticCurveTo(width * 0.30, height * 0.02, -width * 0.25, height * 0.16);
+      ctx.closePath();
+      ctx.fill();
+
+      // Núcleo pequeño amarillo-blanco que da sensación de temperatura intensa.
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.fillStyle = "#fff4c2";
+      ctx.beginPath();
+      ctx.ellipse(-width * 0.025, height * 0.025, width * 0.12, height * 0.19, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
+  }
+
+  // Chispas ligeras: partículas decorativas independientes de la simulación física.
+  for (const ember of fireEmberParticles) {
+    const fade = Math.max(0, 1 - ember.age / ember.life);
+    const p = worldToScreen(ember.x, ember.y);
+    const pulse = 0.72 + Math.sin(time * 0.04 + ember.x * 3) * 0.28;
+    ctx.save();
+    ctx.globalAlpha = fade * pulse * 0.9;
+    ctx.fillStyle = "#ffcf68";
+    ctx.shadowColor = "#ff762c";
+    ctx.shadowBlur = 5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(1, ember.size * fade), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 }
 function applyBuoyancy() {
@@ -2747,8 +2855,7 @@ canvas.addEventListener("pointerdown", event => {
         last: point
       };
     } else {
-      pointerState = { type: "select", start: point, last: point };
-    }
+      pointerState = { type: "select", start: point, last: point };    }
   } else {
     selected = null;
     showSelection(null);
@@ -2997,8 +3104,7 @@ document.querySelector("#sea-level").addEventListener("input", event => {
 });
 document.querySelector("#wind-direction").addEventListener("change", event => {
   const direction = Number(event.target.value);
-  if (ocean) ocean.setWindDirection(direction);
-  if (atmosphere) atmosphere.setWind(atmosphere.windSpeed, direction);
+  if (ocean) ocean.setWindDirection(direction);  if (atmosphere) atmosphere.setWind(atmosphere.windSpeed, direction);
 });
 document.querySelector("#ship-material").addEventListener("change", event => {
   selectedShipMaterial = event.target.value;
