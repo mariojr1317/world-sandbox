@@ -198,7 +198,7 @@ function syncBuildingPhysics(dt = 1 / 60) {
     for (const part of group.physicsFloors || []) {
       const left = grid[part.row] && grid[part.row][leftCol];
       const right = grid[part.row] && grid[part.row][rightCol];
-      if (!left || right) {
+      if (!left || !right) {
         part.fixture.setSensor(true);
         part.active = false;
         continue;
@@ -247,8 +247,7 @@ function makePlane(x = -10, y = 7.5) {
   const body = world.createDynamicBody({ position: V(x, y), linearDamping: 0.08, angularDamping: 0.16 });
   body.createFixture(new P.Box(2.0, 0.19), { density: 0.48, friction: 0.42, restitution: 0.08 });
   body.createFixture({ shape: new P.Box(0.62, 0.065, V(0.05, 0.17)), density: 0.18, friction: 0.4 });
-  return addEntry(body, { kind: "plane", label: "Avión", color: "#e7edf0", width: 4.3, height: 0.82 });
-}
+  return addEntry(body, { kind: "plane", label: "Avión", color: "#e7edf0", width: 4.3, height: 0.82 });}
 
 function makeShip(x = 0, y = 2.3) {
   const material = SHIP_MATERIALS[selectedShipMaterial] || SHIP_MATERIALS.steel;
@@ -497,8 +496,7 @@ function switchWorld(type) {
     document.querySelector("#scene-name").textContent = "CIUDAD / ESCENARIO 01";
     toast("Escenario de ciudad 2D cargado");
   } else {
-    buildOcean();
-    document.querySelector("#scene-name").textContent = "MAR / ESCENARIO 01";
+    buildOcean();    document.querySelector("#scene-name").textContent = "MAR / ESCENARIO 01";
     activeSeaTool = "select";
     document.querySelectorAll("[data-sea-tool]").forEach(button => button.classList.toggle("active", button.dataset.seaTool === "select"));
     toast("Océano físico 2D cargado");
@@ -747,8 +745,7 @@ function drawPlaneCrashEffects() {
     const flicker = 0.82 + Math.sin(effect.age * 18) * 0.13 + Math.sin(effect.age * 31) * 0.05;
     ctx.save();
     ctx.translate(p.x, p.y);
-    ctx.rotate(-(effect.angle || 0));
-    const flameSize = Math.max(3, view.scale * 0.16);
+    ctx.rotate(-(effect.angle || 0));    const flameSize = Math.max(3, view.scale * 0.16);
     for (let i = 0; i < 3; i++) {
       const offset = (i - 1) * flameSize * 1.05;
       ctx.globalAlpha = 0.86;
@@ -997,7 +994,6 @@ function drawBackground() {
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, viewHeight); ctx.stroke();
   }
 }
-
 function drawGround() {
   const groundY = (activeWorld === "ocean" ? -8 : 0) + (activeWorld === "city" && currentGroundMotion ? currentGroundMotion.y : 0);
   const p = worldToScreen(0, groundY);
@@ -1247,8 +1243,7 @@ function drawEntry(entry) {
   if (entry === selected) {
     ctx.strokeStyle = "#ffe08a";
     ctx.lineWidth = 2;
-    ctx.setLineDash([5, 3]);
-    ctx.strokeRect(-w / 2 - 4, -h / 2 - 4, w + 8, h + 8);
+    ctx.setLineDash([5, 3]);    ctx.strokeRect(-w / 2 - 4, -h / 2 - 4, w + 8, h + 8);
     ctx.setLineDash([]);
   }
   ctx.restore();
@@ -1497,8 +1492,7 @@ function advanceEarthquake(dt) {
   if (!earthquakeEvent) return null;
   const event = earthquakeEvent;
   event.elapsed += dt;
-  // Keep the event alive long enough for the wavefront to reach the visible area.
-  const visibleHalfWidth = Math.max(12, viewWidth / Math.max(1, view.scale) * 0.5);
+  // Keep the event alive long enough for the wavefront to reach the visible area.  const visibleHalfWidth = Math.max(12, viewWidth / Math.max(1, view.scale) * 0.5);
   const maxTravelDelay = Math.hypot(visibleHalfWidth, (event.depthKm / 70) * 8) / 20;
   if (event.elapsed >= event.duration + maxTravelDelay + 0.2) {
     earthquakeEvent = null;
@@ -1747,8 +1741,7 @@ function rememberNPCFact(entry, fact) {
   entry.memory.push(memory);
   if (entry.memory.length > 18) {
     entry.memory.sort((a, b) => (b.priority - a.priority) || (a.age - b.age));
-    entry.memory.length = 18;
-  }
+    entry.memory.length = 18;  }
   entry.beliefs[fact.key] = { type: memory.type, confidence: memory.confidence, detail: memory.detail };
   return memory;
 }
@@ -1997,8 +1990,7 @@ function updateNPCCommunications(dt) {
         entry.thought = "Continúa explorando";
         entry.thinkTimer = 1.2;
       }
-    }
-    if (!entry.quakeResponse) {
+    }    if (!entry.quakeResponse) {
       entry.stress = Math.max(0, (entry.stress || 0) - dt * 0.08);
       if (entry.stress < 0.08 && entry.mood === "asustado") entry.mood = "tranquilo";
     }
@@ -2247,8 +2239,7 @@ function updateNPCs(dt) {
           }
         } else {
           const dx = door.x - position.x;
-          driveNPC(entry, Math.sign(dx), 0.95);
-          if (Math.abs(dx) < 0.32) {
+          driveNPC(entry, Math.sign(dx), 0.95);          if (Math.abs(dx) < 0.32) {
             entry.exitDirection = position.x >= group.centerX ? 1 : -1;
             leaveBuilding(entry, group, entry.aiState === "evacuating");
           }
@@ -2497,8 +2488,7 @@ function updateNPCFireExposure(dt) {
     if (person.insideBuilding) continue; // El daño interior por humo ya se procesa en updateNPCs.
     const p = person.body.getPosition();
     let nearestFlame = Infinity;
-    let flameIntensity = 0;
-    let flameSourceX = p.x;
+    let flameIntensity = 0;    let flameSourceX = p.x;
     for (const group of buildingGroups) {
       if (!group.structure || group.structure.removed || group.fireLevel <= 0.015) continue;
       for (const node of group.structure.nodes) {
@@ -2747,8 +2737,7 @@ canvas.addEventListener("pointerdown", event => {
     pointerState = { type: "softNode", node: nodeHit.node, lastTime: event.timeStamp };
   } else if (hit) {
     selected = hit;
-    showSelection(hit);
-    if (hit.body.isDynamic()) {
+    showSelection(hit);    if (hit.body.isDynamic()) {
       pointerState = {
         type: "object",
         entry: hit,
@@ -2997,8 +2986,7 @@ document.querySelector("#wave-height").addEventListener("input", event => {
 });
 document.querySelector("#wave-speed").addEventListener("input", event => {
   const value = Number(event.target.value);
-  if (ocean) { ocean.configure({ waveSpeed: value }); ocean.weather = "custom"; }
-  document.querySelector("#wave-speed-value").textContent = value.toFixed(1) + "×";
+  if (ocean) { ocean.configure({ waveSpeed: value }); ocean.weather = "custom"; }  document.querySelector("#wave-speed-value").textContent = value.toFixed(1) + "×";
   weatherSelect.value = "custom";
 });
 document.querySelector("#sea-level").addEventListener("input", event => {
