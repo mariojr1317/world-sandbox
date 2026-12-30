@@ -4427,6 +4427,53 @@ document.querySelector("#ship-material").addEventListener("change", event => {
   toast("Material de casco para nuevos barcos: " + event.target.options[event.target.selectedIndex].text);
 });
 
+// API pública del editor comunitario. Se define antes de que community-editor.js
+// conecte los botones, evitando llamadas a createDesign sobre un objeto inexistente.
+window.WorldSandboxEditor = {
+  createDesign(design) {
+    if (!design || design.schema !== 1 ||
+        !["building", "ship"].includes(design.type)) {
+      throw new Error("Diseño inválido");
+    }
+
+    if (design.type === "building") {
+      const floors = Number(design.floors);
+      const columns = Number(design.columns);
+      if (!Number.isInteger(floors) || floors < 2 || floors > 21 ||
+          !Number.isInteger(columns) || columns < 2 || columns > 10) {
+        throw new Error("Dimensiones del edificio inválidas");
+      }
+      if (activeWorld !== "city") switchWorld("city");
+      const width = (columns + 1) * 0.76;
+      const building = makeBuilding(view.x - width * 0.5, floors, columns);
+      if (!building || !building.structure) {
+        throw new Error("No se pudo crear el edificio");
+      }
+      building.label = (design.name || "Diseño importado").slice(0, 48);
+      for (const part of building.parts || []) part.label = building.label;
+      toast("Diseño creado: " + building.label);
+      return building;
+    }
+
+    if (!["steel", "wood", "aluminium", "composite"].includes(design.material)) {
+      throw new Error("Material del barco inválido");
+    }
+    if (activeWorld !== "ocean") switchWorld("ocean");
+    const previousMaterial = selectedShipMaterial;
+    selectedShipMaterial = design.material;
+    let ship;
+    try {
+      ship = makeShip(view.x, Math.max(2.3, view.y));
+    } finally {
+      selectedShipMaterial = previousMaterial;
+    }
+    if (!ship) throw new Error("No se pudo crear el barco");
+    ship.label = (design.name || "Diseño importado").slice(0, 48);
+    toast("Diseño creado: " + ship.label);
+    return ship;
+  }
+};
+
 // INIT PRINCIPAL: prepara el canvas, crea el mundo físico y arranca el bucle.
 function initWorldSandbox() {
   const errorPanel = document.querySelector("#canvas-error");
