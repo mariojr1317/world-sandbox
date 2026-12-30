@@ -287,16 +287,26 @@ function makeCrate(x = 0, y = 9) {
 }
 
 function createNPCCharacterFixtures(body, scale) {
+  // Categoría exclusiva para NPC. Su máscara excluye esa misma categoría,
+  // por lo que las personas no colisionan entre sí, pero sí con el escenario
+  // y con los demás objetos físicos.
+  const npcCollisionFilter = {
+    filterCategoryBits: 0x0002,
+    filterMaskBits: 0xFFFD
+  };
   return [
     body.createFixture(new P.Box(0.18 * scale, 0.54 * scale,
       V(0, -0.02 * scale)), {
-      density: 0.78, friction: 0.82, restitution: 0.02
+      density: 0.78, friction: 0.82, restitution: 0.02,
+      ...npcCollisionFilter
     }),
     body.createFixture(new P.Circle(V(0, -0.68 * scale), 0.18 * scale), {
-      density: 0.52, friction: 0.48, restitution: 0.01
+      density: 0.52, friction: 0.48, restitution: 0.01,
+      ...npcCollisionFilter
     }),
     body.createFixture(new P.Circle(V(0, 0.68 * scale), 0.18 * scale), {
-      density: 0.32, friction: 0.55, restitution: 0.02
+      density: 0.32, friction: 0.55, restitution: 0.02,
+      ...npcCollisionFilter
     })
   ];
 }
