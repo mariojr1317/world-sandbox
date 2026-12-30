@@ -1494,7 +1494,8 @@ function advanceEarthquake(dt) {
   if (!earthquakeEvent) return null;
   const event = earthquakeEvent;
   event.elapsed += dt;
-  // Keep the event alive long enough for the wavefront to reach the visible area.  const visibleHalfWidth = Math.max(12, viewWidth / Math.max(1, view.scale) * 0.5);
+  // Mantén activo el evento hasta que el frente de onda alcance la zona visible.
+  const visibleHalfWidth = Math.max(12, viewWidth / Math.max(1, view.scale) * 0.5);
   const maxTravelDelay = Math.hypot(visibleHalfWidth, (event.depthKm / 70) * 8) / 20;
   if (event.elapsed >= event.duration + maxTravelDelay + 0.2) {
     earthquakeEvent = null;
