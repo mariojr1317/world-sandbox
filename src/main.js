@@ -1472,7 +1472,11 @@ function drawNPCNames() {
     if (entry.kind !== "npc" || entry.removed) continue;
     const position = entry.body.getPosition();
     const point = worldToScreen(position.x, position.y + 1.02);
-    const label = entry.job ? (entry.name || "Empleado") + " · " + entry.job : entry.name || "Vecino";
+    const label = entry.job
+      ? (entry.name || "Empleado") + " · " + entry.job
+      : entry.isChild
+        ? (entry.name || "Familiar") + " · Hijo/a"
+        : entry.name || "Vecino";
     const width = Math.min(156, Math.max(38, ctx.measureText(label).width + 12));
     ctx.fillStyle = entry.dead ? "rgba(40,48,52,0.78)" : "rgba(248,248,239,0.9)";
     ctx.strokeStyle = "rgba(35,55,66,0.65)";
