@@ -2830,8 +2830,7 @@ function updateNPCs(dt) {
       }
     }
 
-    if (entry.job === "Técnico de mantenimiento" &&
-        !entry.repairTarget && entry.aiState !== "approach" &&
+    if (entry.job && !entry.repairTarget && entry.aiState !== "approach" &&
         entry.aiState !== "flee" && entry.aiState !== "evacuating") {
       const destination = entry.workplace;
       if (destination && destination.structure && !destination.structure.removed &&
