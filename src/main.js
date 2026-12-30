@@ -3918,3 +3918,46 @@ document.querySelector("#ship-material").addEventListener("change", event => {
   selectedShipMaterial = event.target.value;
   toast("Material de casco para nuevos barcos: " + event.target.options[event.target.selectedIndex].text);
 });
+
+// INIT PRINCIPAL: prepara el canvas, crea el mundo físico y arranca el bucle.
+function initWorldSandbox() {
+  const errorPanel = document.querySelector("#canvas-error");
+  try {
+    if (!P || typeof P.World !== "function") {
+      throw new Error("Planck.js no está disponible");
+    }
+    if (!ctx) throw new Error("No se pudo crear el contexto 2D del canvas");
+
+    resize();
+    window.addEventListener("resize", resize);
+    switchWorld("city");
+
+    const pauseButton = document.querySelector("#pause-btn");
+    const resetButton = document.querySelector("#reset-btn");
+    if (pauseButton) pauseButton.disabled = false;
+    if (resetButton) resetButton.disabled = false;
+
+    if (statusEl) {
+      statusEl.textContent = "Físicas activas";
+      statusEl.classList.add("ready");
+    }
+    if (errorPanel) errorPanel.hidden = true;
+
+    lastFrame = 0;
+    accumulator = 0;
+    requestAnimationFrame(frame);
+  } catch (error) {
+    console.error("WORLD SANDBOX: error al iniciar las físicas:", error);
+    if (statusEl) statusEl.textContent = "Error al iniciar físicas";
+    if (errorPanel) {
+      errorPanel.hidden = false;
+      errorPanel.textContent = "No se pudieron iniciar las físicas. Recarga la página y comprueba que Planck.js se haya cargado.";
+    }
+  }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initWorldSandbox, { once: true });
+} else {
+  initWorldSandbox();
+}
