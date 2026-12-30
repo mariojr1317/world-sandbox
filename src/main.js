@@ -2253,6 +2253,9 @@ function updateNPCs(dt) {
           entry.aiState !== "evacuating" && entry.aiState !== "leaving" &&
           entry.aiState !== "stairs") {
         if (entry.aiState !== "working") entry.aiState = "working";
+        const jobPositionX = body.getPosition().x;
+        if (jobPositionX < group.x + 0.38) entry.walkDirection = 1;
+        if (jobPositionX > group.x + group.width - 0.38) entry.walkDirection = -1;
         if (entry.thinkTimer <= 0) {
           const highestWorkFloor = Math.min(group.floors - 1, 5);
           if (entry.floorLevel < highestWorkFloor && Math.random() < 0.28) {
