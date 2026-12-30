@@ -40,7 +40,6 @@ let entries = [];
 let buildingGroups = [];
 let npcJobAssignmentTimer = 0;
 let npcPartnerSearchTimer = 12;
-let npcHousingTimer = 30;
 let pendingImpacts = [];
 let pendingPlaneCrashes = [];
 let pendingNPCImpacts = [];
