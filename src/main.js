@@ -276,6 +276,43 @@ function makeCrate(x = 0, y = 9) {
   return addEntry(body, { kind: "crate", label: "Caja física", color: "#c88c4b", width: 1.3, height: 1.3 });
 }
 
+function createNPCCharacterFixtures(body, scale) {
+  return [
+    body.createFixture(new P.Box(0.18 * scale, 0.54 * scale,
+      V(0, -0.02 * scale)), {
+      density: 0.78, friction: 0.82, restitution: 0.02
+    }),
+    body.createFixture(new P.Circle(V(0, -0.68 * scale), 0.18 * scale), {
+      density: 0.52, friction: 0.48, restitution: 0.01
+    }),
+    body.createFixture(new P.Circle(V(0, 0.68 * scale), 0.18 * scale), {
+      density: 0.32, friction: 0.55, restitution: 0.02
+    })
+  ];
+}
+
+function setNPCCharacterScale(entry, nextScale) {
+  if (!entry || !entry.body || !entry.body.isDynamic()) return;
+  const currentScale = entry.characterScale || 1;
+  nextScale = clamp(nextScale, 0.55, 1);
+  if (Math.abs(nextScale - currentScale) < 0.008) return;
+
+  const body = entry.body;
+  const position = body.getPosition();
+  const velocity = body.getLinearVelocity();
+  const angle = body.getAngle();
+  for (const fixture of entry.characterFixtures || []) body.destroyFixture(fixture);
+  entry.characterFixtures = createNPCCharacterFixtures(body, nextScale);
+
+  // El origen del cuerpo queda a la altura de los pies al crecer.
+  body.setTransform(V(position.x, position.y + (nextScale - currentScale) * 0.86), angle);
+  body.setLinearVelocity(velocity);
+  body.setAwake(true);
+  entry.characterScale = nextScale;
+  entry.width = 0.46 * nextScale;
+  entry.height = 1.72 * nextScale;
+}
+
 function makeNPC(x = 1, y = 0.86, options = {}) {
   // Escala aproximada en metros; los nuevos miembros familiares son más pequeños.
   const characterScale = clamp(Number(options.scale) || 1, 0.55, 1.1);
@@ -287,18 +324,8 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
     // Los NPC mantienen activa su IA y no quedan dormidos por el solver.
     allowSleep: false
   });
-  // Un único cuerpo dinámico con torso, cabeza y zona de apoyo; puede caer y girar.
-  body.createFixture(new P.Box(0.18 * characterScale, 0.54 * characterScale,
-    V(0, -0.02 * characterScale)), {
-    density: 0.78, friction: 0.82, restitution: 0.02
-  });
-  // Los pies y la cabeza se solapan un poco con el torso: no quedan piezas aisladas.
-  body.createFixture(new P.Circle(V(0, -0.68 * characterScale), 0.18 * characterScale), {
-    density: 0.52, friction: 0.48, restitution: 0.01
-  });
-  body.createFixture(new P.Circle(V(0, 0.68 * characterScale), 0.18 * characterScale), {
-    density: 0.32, friction: 0.55, restitution: 0.02
-  });
+  // Un cuerpo dinámico con fixtures que pueden crecer durante la vida del NPC.
+  const characterFixtures = createNPCCharacterFixtures(body, characterScale);
   const direction = Math.random() < 0.5 ? -1 : 1;
   const gender = options.gender === "masculino" || options.gender === "femenino"
     ? options.gender
@@ -316,6 +343,7 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
   return addEntry(body, {
     kind: "npc", label: "Persona · " + name, name, gender, personality,
     color: "#e6b77d", width: 0.46 * characterScale, height: 1.72 * characterScale,
+    characterScale, characterFixtures,
     ageYears: options.isChild ? 0 : 20 + Math.floor(Math.random() * 25),
     isChild: !!options.isChild,
     walkDirection: direction, walkTimer: 1 + Math.random() * 3,
@@ -398,6 +426,19 @@ function makeNPCFamily(parentA, parentB, home) {
 function updateNPCFamilies(dt) {
   if (activeWorld !== "city") return;
   for (const home of buildingGroups) {
+    // Los hijos crecen gradualmente hasta alcanzar la escala física adulta.
+    for (const member of home.familyMembers || []) {
+      if (!member || member.dead || member.removed || !member.isChild) continue;
+      member.ageYears = Math.min(18, (member.ageYears || 0) + dt * 0.08);
+      const growth = clamp(member.ageYears / 18, 0, 1);
+      setNPCCharacterScale(member, 0.62 + growth * 0.38);
+      if (member.ageYears >= 18) {
+        member.isChild = false;
+        member.label = "Persona · " + member.name;
+        member.thought = "Ya es adulto/a";
+      }
+    }
+
     const parents = home.familyParents;
     if (!Array.isArray(parents) || parents.length !== 2 ||
         !home.structure || home.structure.removed || home.fireLevel > 0.015) continue;
@@ -415,7 +456,7 @@ function updateNPCFamilies(dt) {
 
     const doorway = home.structure.visual && home.structure.visual.doorway;
     if (!doorway) continue;
-    const child = makeNPC(doorway.x, 0.78, { scale: 0.72, isChild: true });
+    const child = makeNPC(doorway.x, 0.86 * 0.62, { scale: 0.62, isChild: true });
     child.familyHome = home;
     child.familyParents = parents;
     child.home = home;
@@ -2176,12 +2217,20 @@ function leaveBuilding(entry, group, flee = false) {
 
 function countBuildingRepairWork(group) {
   if (!group || !group.structure || group.structure.removed || group.fireLevel > 0.015) return 0;
-  let damaged = 0;
-  for (const spring of group.structure.springs) {
-    if (spring.broken || (spring.damage || 0) > 0.08 ||
-        (spring.seismicFatigue || 0) > 0.08) damaged++;
+  const structure = group.structure;
+  let damagedSprings = 0;
+  let damagedNodes = 0;
+  for (const spring of structure.springs) {
+    if (spring.broken || (spring.damage || 0) > 0.025 ||
+        (spring.seismicFatigue || 0) > 0.025 || (spring.strain || 0) > 0.18) {
+      damagedSprings++;
+    }
   }
-  return damaged;
+  for (const node of structure.nodes) {
+    const displacement = Math.hypot(node.x - node.restX, node.y - node.restY);
+    if (node.debris || (node.char || 0) > 0.04 || displacement > 0.42) damagedNodes++;
+  }
+  return damagedSprings + Math.ceil(damagedNodes * 0.2);
 }
 
 function updateNPCs(dt) {
@@ -2260,6 +2309,42 @@ function updateNPCs(dt) {
     }
 
     const group = entry.insideBuilding;
+
+    // La inspección no depende de que el técnico esté dentro de su oficina.
+    if (entry.job === "Técnico de mantenimiento" && !entry.repairTarget &&
+        entry.aiState !== "evacuating" && entry.aiState !== "flee" &&
+        entry.aiState !== "approach" && entry.aiState !== "leaving") {
+      entry.workScanTimer = Math.max(0, (entry.workScanTimer || 0) - dt);
+      if (entry.workScanTimer <= 0) {
+        entry.workScanTimer = 1.25;
+        const workerPosition = body.getPosition();
+        let candidate = null;
+        let bestScore = -Infinity;
+        for (const building of buildingGroups) {
+          const work = countBuildingRepairWork(building);
+          if (!work) continue;
+          const distance = Math.abs(building.centerX - workerPosition.x);
+          const score = work * 2 - distance * 0.08;
+          if (score > bestScore) {
+            candidate = building;
+            bestScore = score;
+          }
+        }
+        if (candidate) {
+          entry.repairTarget = candidate;
+          entry.repairProgress = 0;
+          entry.repairRequiredTime = 5;
+          if (group && candidate !== group) {
+            entry.aiState = "leaving";
+            entry.thought = "Sale a reparar " + candidate.label.toLowerCase();
+          } else if (!group) {
+            entry.aiState = "approach";
+            entry.thought = "Se dirige a reparar " + candidate.label.toLowerCase();
+          }
+        }
+      }
+    }
+
     const quakeStillActive = !!(entry.quakeEventRef && earthquakeEvent === entry.quakeEventRef);
     if (entry.quakeResponse === "cover" && !quakeStillActive) {
       entry.covering = false;
@@ -2356,7 +2441,7 @@ function updateNPCs(dt) {
       if (entry.isChild && group === entry.home && group.fireLevel <= 0.015 &&
           entry.aiState !== "evacuating" && entry.aiState !== "leaving") {
         entry.aiState = "inside";
-        entry.thought = "Está con su familia";
+        entry.thought = "Crece con su familia · " + Math.floor(entry.ageYears || 0) + " años";
         const childVelocity = body.getLinearVelocity();
         body.applyForceToCenter(V(-childVelocity.x * body.getMass() * 3,
           -childVelocity.y * body.getMass() * 2), true);
@@ -2401,38 +2486,6 @@ function updateNPCs(dt) {
             driveNPC(entry, entry.walkDirection, 0.32);
             balanceNPC(entry);
             continue;
-          }
-        }
-      }
-
-      // El técnico inspecciona periódicamente la ciudad desde su puesto.
-      if (entry.job === "Técnico de mantenimiento" && group === entry.workplace &&
-          !entry.repairTarget && entry.aiState !== "evacuating" && entry.aiState !== "leaving") {
-        entry.workScanTimer = Math.max(0, (entry.workScanTimer || 0) - dt);
-        if (entry.workScanTimer <= 0) {
-          entry.workScanTimer = 2;
-          const workerPosition = body.getPosition();
-          let candidate = null;
-          let nearestDistance = Infinity;
-          let candidateWork = 0;
-          for (const building of buildingGroups) {
-            const work = countBuildingRepairWork(building);
-            if (!work) continue;
-            const distance = Math.abs(building.centerX - workerPosition.x);
-            if (distance < nearestDistance) {
-              candidate = building;
-              nearestDistance = distance;
-              candidateWork = work;
-            }
-          }
-          if (candidate) {
-            entry.repairTarget = candidate;
-            entry.repairProgress = 0;
-            entry.repairRequiredTime = clamp(4 + candidateWork * 0.006, 4, 9);
-            if (candidate !== group) {
-              entry.aiState = "leaving";
-              entry.thought = "Sale a reparar " + candidate.label.toLowerCase();
-            }
           }
         }
       }
@@ -2551,9 +2604,13 @@ function updateNPCs(dt) {
         entry.thought = "Cancela el trabajo: el edificio no está disponible";
         entry.thinkTimer = 0.2;
       } else {
-        const serviceX = target.x - 0.9;
+        const leftServiceX = target.x - 1.15;
+        const rightServiceX = target.x + target.width + 1.15;
+        const serviceX = Math.abs(position.x - leftServiceX) <= Math.abs(position.x - rightServiceX)
+          ? leftServiceX
+          : rightServiceX;
         const dx = serviceX - position.x;
-        if (Math.abs(dx) > 0.72) {
+        if (Math.abs(dx) > 1.0) {
           entry.aiState = "approach";
           entry.thought = "Se dirige a reparar " + target.label.toLowerCase();
           driveNPC(entry, Math.sign(dx), 1.0);
