@@ -40,6 +40,8 @@ let entries = [];
 let buildingGroups = [];
 let npcJobAssignmentTimer = 0;
 let npcPartnerSearchTimer = 12;
+let cemeterySite = null;
+let cemeteryGraves = [];
 let pendingImpacts = [];
 let pendingPlaneCrashes = [];
 let pendingNPCImpacts = [];
@@ -366,6 +368,9 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
       rest: Math.random() * 0.25
     },
     memory: [], beliefs: Object.create(null),
+    socialTarget: null, relationship: null, relationshipCooldown: 0,
+    griefTimer: 0, grievingFor: null, goalHistory: [],
+    decisionTimer: 0, lastGoal: "explorar",
     perceptionTimer: Math.random() * 0.6,
     conversationCooldown: 1 + Math.random() * 4,
     speech: "", speechTimer: 0,
@@ -530,18 +535,33 @@ function formAdultNPCPartnership(personA, personB) {
     }
   }
 
+  const existingChildren = (home.familyMembers || []).filter(member =>
+    member && member.isChild && !member.dead && !member.removed &&
+    member !== personA && member !== personB
+  );
   home.isHome = true;
   home.residents = [personA, personB];
   home.familyParents = [personA, personB];
-  home.familyMembers = [personA, personB];
+  home.familyMembers = [personA, personB, ...existingChildren];
   home.familyLimit = 4;
   home.familyBirthTimer = 75;
   home.residentName = personA.name + " y " + personB.name;
   home.label = "Casa de " + home.residentName;
   for (const part of home.parts || []) part.label = home.label;
 
+  const relationship = {
+    bond: 0.68,
+    tension: 0.04,
+    disagreements: 0,
+    duration: 0,
+    conflictTimer: 34 + Math.random() * 25
+  };
   for (const person of [personA, personB]) {
     person.partner = person === personA ? personB : personA;
+    person.relationship = relationship;
+    person.relationshipCooldown = 0;
+    person.griefTimer = 0;
+    person.grievingFor = null;
     person.home = home;
     person.homeLabel = home.label;
     person.partnerCandidate = null;
@@ -556,8 +576,174 @@ function formAdultNPCPartnership(personA, personB) {
   return true;
 }
 
+function beginNPCGrief(survivor, deceased) {
+  if (!survivor || survivor.dead || survivor.removed) return;
+  survivor.partner = null;
+  survivor.relationship = null;
+  survivor.socialTarget = null;
+  survivor.grievingFor = deceased.name || "su pareja";
+  survivor.griefTimer = 82 + Math.random() * 28;
+  survivor.relationshipCooldown = survivor.griefTimer + 24;
+  survivor.mood = "triste";
+  survivor.moodTimer = survivor.griefTimer;
+  survivor.stress = clamp((survivor.stress || 0) + 0.32, 0, 1);
+  survivor.needs.social = Math.max(survivor.needs.social || 0, 0.72);
+  survivor.thought = "Está de duelo por " + survivor.grievingFor;
+  survivor.speech = "Voy a necesitar tiempo para asimilar lo ocurrido.";
+  survivor.speechTimer = 4.5;
+  survivor.memory.unshift({
+    key: "loss:" + (deceased.name || "partner") + ":" + Math.floor(Date.now()),
+    type: "personal",
+    detail: "Su pareja " + (deceased.name || "") + " falleció. Necesita tiempo para recuperarse.",
+    x: survivor.body.getPosition().x, y: survivor.body.getPosition().y,
+    priority: 1, confidence: 1, age: 0, ttl: 150
+  });
+  survivor.memory = survivor.memory.slice(0, 18);
+}
+
+function endAdultNPCPartnership(personA, personB, reason = "desacuerdo") {
+  if (!personA || !personB || personA.partner !== personB || personB.partner !== personA) return;
+  const sharedHome = personA.home && personA.home === personB.home ? personA.home : null;
+  personA.partner = null;
+  personB.partner = null;
+  personA.relationship = null;
+  personB.relationship = null;
+  personA.relationshipCooldown = personB.relationshipCooldown = 55 + Math.random() * 20;
+  for (const person of [personA, personB]) {
+    person.mood = "molesto";
+    person.moodTimer = 12;
+    person.stress = clamp((person.stress || 0) + 0.18, 0, 1);
+    person.thought = "La relación terminó por varios desacuerdos";
+    person.speech = "Necesito seguir mi camino por separado.";
+    person.speechTimer = 4;
+    person.socialTarget = null;
+  }
+
+  if (sharedHome && sharedHome.structure && !sharedHome.structure.removed) {
+    const children = (sharedHome.familyMembers || []).filter(member =>
+      member && member.isChild && !member.dead && !member.removed
+    );
+    const staying = children.length ? personA : (Math.random() < 0.5 ? personA : personB);
+    const moving = staying === personA ? personB : personA;
+    let newHome = buildingGroups.find(candidate =>
+      candidate && candidate.isHome && candidate !== sharedHome &&
+      candidate.structure && !candidate.structure.removed && candidate.fireLevel <= 0.015 &&
+      !(candidate.residents || []).some(resident => resident && !resident.dead && !resident.removed)
+    );
+    if (!newHome) newHome = createResidentialHome(1);
+    if (newHome && newHome !== sharedHome) {
+      sharedHome.residents = (sharedHome.residents || []).filter(resident => resident !== moving);
+      if (!sharedHome.residents.includes(staying)) sharedHome.residents.push(staying);
+      sharedHome.familyMembers = (sharedHome.familyMembers || []).filter(member => member !== moving);
+      if (sharedHome.familyParents &&
+          sharedHome.familyParents.includes(personA) && sharedHome.familyParents.includes(personB)) {
+        sharedHome.familyParents = null;
+        sharedHome.familyBirthTimer = Infinity;
+      }
+      sharedHome.residentName = staying.name + (children.length ? " y familia" : "");
+      sharedHome.label = "Casa de " + sharedHome.residentName;
+      for (const part of sharedHome.parts || []) part.label = sharedHome.label;
+
+      newHome.residents = [moving];
+      newHome.familyMembers = [moving];
+      newHome.familyParents = null;
+      newHome.familyBirthTimer = Infinity;
+      newHome.residentName = moving.name;
+      newHome.label = "Casa de " + moving.name;
+      for (const part of newHome.parts || []) part.label = newHome.label;
+      moving.home = newHome;
+      moving.homeLabel = newHome.label;
+      if (moving.insideBuilding === sharedHome) {
+        moving.moveToHomeAfterExit = newHome;
+        moving.exitDirection = moving.body.getPosition().x >= sharedHome.centerX ? 1 : -1;
+        moving.aiState = "leaving";
+        moving.thought = "Sale de la vivienda después de la separación";
+      } else {
+        moving.targetBuilding = newHome;
+        moving.currentPlan = { type: "move-after-separation", group: newHome, partner: null };
+        moving.aiState = "approach";
+        moving.thought = "Busca una vivienda independiente";
+      }
+    }
+  }
+  toast(personA.name + " y " + personB.name + " se separaron por desacuerdos");
+}
+
+function updateNPCRelationshipDynamics(dt) {
+  const livingPeople = entries.filter(person =>
+    person.kind === "npc" && !person.dead && !person.removed
+  );
+  for (const person of livingPeople) {
+    if (person.griefTimer > 0) {
+      person.griefTimer = Math.max(0, person.griefTimer - dt);
+      person.mood = "triste";
+      person.moodTimer = person.griefTimer;
+      if (person.griefTimer <= 0) {
+        person.mood = "tranquilo";
+        person.grievingFor = null;
+        person.relationshipCooldown = Math.max(person.relationshipCooldown || 0, 22);
+        person.thought = "Poco a poco retoma su vida social";
+        person.speech = "Creo que ya puedo volver a conocer gente.";
+        person.speechTimer = 4;
+      }
+    }
+    person.relationshipCooldown = Math.max(0, (person.relationshipCooldown || 0) - dt);
+  }
+
+  for (const person of livingPeople) {
+    const partner = person.partner;
+    if (!partner || partner.dead || partner.removed || entries.indexOf(person) > entries.indexOf(partner)) continue;
+    let relationship = person.relationship || partner.relationship;
+    if (!relationship) {
+      relationship = { bond: 0.62, tension: 0, disagreements: 0, duration: 0, conflictTimer: 35 };
+    }
+    person.relationship = partner.relationship = relationship;
+    relationship.duration = (relationship.duration || 0) + dt;
+    relationship.conflictTimer = (relationship.conflictTimer || 0) - dt;
+    const a = person.body.getPosition(), b = partner.body.getPosition();
+    const distance = Math.hypot(a.x - b.x, a.y - b.y);
+    if (distance < 5 && person.stress < 0.5 && partner.stress < 0.5) {
+      relationship.bond = clamp((relationship.bond || 0.6) + dt * 0.0018, 0, 1);
+      relationship.tension = Math.max(0, (relationship.tension || 0) - dt * 0.0017);
+    } else if (distance > 11) {
+      relationship.tension = clamp((relationship.tension || 0) + dt * 0.00042, 0, 1);
+    }
+
+    if (relationship.conflictTimer <= 0) {
+      relationship.conflictTimer = 32 + Math.random() * 28;
+      const personalityMismatch = person.personality === partner.personality ? 0.02 : 0.13;
+      const stressPressure = ((person.stress || 0) + (partner.stress || 0)) * 0.16;
+      const distancePressure = distance > 9 ? 0.12 : 0;
+      const needsPressure = (person.needs.social > 0.78 && partner.needs.social > 0.78) ? 0.08 : 0;
+      const disagreementChance = clamp(0.18 + personalityMismatch + stressPressure +
+        distancePressure + needsPressure, 0.18, 0.62);
+      if (Math.random() < disagreementChance) {
+        relationship.disagreements = (relationship.disagreements || 0) + 1;
+        relationship.tension = clamp((relationship.tension || 0) + 0.17 + stressPressure * 0.12, 0, 1);
+        relationship.bond = clamp((relationship.bond || 0.6) - 0.055, 0, 1);
+        person.mood = partner.mood = "molesto";
+        person.moodTimer = partner.moodTimer = 8;
+        person.thought = "No está de acuerdo con " + partner.name;
+        partner.thought = "Tiene un desacuerdo con " + person.name;
+        person.speech = "No estamos viendo esto de la misma manera.";
+        partner.speech = "Necesitamos calmarnos y hablarlo.";
+        person.speechTimer = partner.speechTimer = 3.8;
+      } else if (distance < 6) {
+        relationship.bond = clamp((relationship.bond || 0.6) + 0.035, 0, 1);
+        relationship.tension = Math.max(0, (relationship.tension || 0) - 0.075);
+      }
+    }
+
+    if ((relationship.tension >= 0.88 && relationship.disagreements >= 4) ||
+        relationship.tension >= 0.99) {
+      endAdultNPCPartnership(person, partner, "desacuerdos");
+    }
+  }
+}
+
 function updateNPCRelationships(dt) {
   if (activeWorld !== "city") return;
+  updateNPCRelationshipDynamics(dt);
   npcPartnerSearchTimer = Math.max(0, npcPartnerSearchTimer - dt);
   if (npcPartnerSearchTimer > 0) return;
   npcPartnerSearchTimer = 22 + Math.random() * 12;
@@ -566,6 +752,7 @@ function updateNPCRelationships(dt) {
     person.kind === "npc" && !person.dead && !person.removed &&
     !person.isChild && (person.ageYears || 0) >= 18 &&
     !person.partner && !person.partnerCandidate &&
+    (person.griefTimer || 0) <= 0 && (person.relationshipCooldown || 0) <= 0 &&
     !person.repairTarget && person.aiState !== "evacuating" &&
     person.aiState !== "flee"
   );
@@ -681,7 +868,93 @@ function makeNPCWorker(workplace, job) {
   return npc;
 }
 
+function createCemeterySite() {
+  cemeterySite = { left: -30.5, baseY: 0, initialWidth: 8.8 };
+  cemeteryGraves = [];
+}
+
+function reserveCemeteryGrave(person) {
+  if (!cemeterySite) createCemeterySite();
+  const spacing = 1.02;
+  const x = cemeterySite.left + 1.05 + cemeteryGraves.length * spacing;
+  const grave = {
+    x,
+    y: cemeterySite.baseY,
+    name: person.name || "Vecino",
+    age: Math.max(0, Math.floor(person.ageYears || 0)),
+    reason: person.deathReason || "Fallecimiento",
+    initials: (person.name || "V").split(/\s+/).map(part => part[0] || "").slice(0, 2).join("").toUpperCase()
+  };
+  cemeteryGraves.push(grave);
+  return grave;
+}
+
+function drawCemetery() {
+  if (activeWorld !== "city" || !cemeterySite) return;
+  const left = cemeterySite.left;
+  const right = Math.max(left + cemeterySite.initialWidth,
+    cemeteryGraves.length ? cemeteryGraves[cemeteryGraves.length - 1].x + 1.2 : left + cemeterySite.initialWidth);
+  const top = 2.15;
+  const a = worldToScreen(left, top);
+  const b = worldToScreen(right, cemeterySite.baseY);
+  ctx.save();
+  ctx.fillStyle = "rgba(91, 119, 82, 0.24)";
+  ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+
+  // Cercado bajo con una entrada abierta en el extremo izquierdo.
+  ctx.strokeStyle = "#59675b";
+  ctx.lineWidth = Math.max(1, view.scale * 0.045);
+  const fenceY1 = worldToScreen(left + 0.55, 0.62);
+  const fenceY2 = worldToScreen(right - 0.12, 0.62);
+  const fenceTop1 = worldToScreen(left + 0.55, 1.25);
+  const fenceTop2 = worldToScreen(right - 0.12, 1.25);
+  ctx.beginPath();
+  ctx.moveTo(fenceY1.x, fenceY1.y); ctx.lineTo(fenceY2.x, fenceY2.y);
+  ctx.moveTo(fenceTop1.x, fenceTop1.y); ctx.lineTo(fenceTop2.x, fenceTop2.y);
+  ctx.stroke();
+  for (let x = left + 0.65; x < right; x += 1.05) {
+    const low = worldToScreen(x, 0.5), high = worldToScreen(x, 1.37);
+    ctx.beginPath(); ctx.moveTo(low.x, low.y); ctx.lineTo(high.x, high.y); ctx.stroke();
+  }
+
+  const sign = worldToScreen(left + 0.55, 1.78);
+  ctx.fillStyle = "#3f5148";
+  ctx.fillRect(sign.x - 4, sign.y - 13, 92, 23);
+  ctx.fillStyle = "#f0eadb";
+  ctx.font = "bold 10px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText("CEMENTERIO", sign.x + 3, sign.y - 2);
+
+  for (const grave of cemeteryGraves) {
+    const base = worldToScreen(grave.x, 0.13);
+    const topStone = worldToScreen(grave.x, 0.94);
+    const width = Math.max(9, view.scale * 0.48);
+    const height = Math.max(13, base.y - topStone.y);
+    ctx.fillStyle = "rgba(52, 62, 54, 0.24)";
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y + 1, width * 0.78, Math.max(2, view.scale * 0.11), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#9ba5a2";
+    ctx.strokeStyle = "#596663";
+    ctx.lineWidth = Math.max(1, view.scale * 0.025);
+    ctx.beginPath();
+    ctx.roundRect(base.x - width * 0.5, topStone.y, width, height, [width * 0.35, width * 0.35, 2, 2]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#4c5c58";
+    ctx.font = "bold " + Math.max(6, view.scale * 0.22) + "px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(grave.initials, base.x, topStone.y + height * 0.48);
+    ctx.fillStyle = "#e2e7df";
+    ctx.font = Math.max(6, view.scale * 0.17) + "px system-ui, sans-serif";
+    ctx.fillText(grave.name, base.x, topStone.y - 5);
+  }
+  ctx.restore();
+}
+
 function buildCity() {
+  createCemeterySite();
   makeGround(0);
   const mainBuildings = [
     makeBuilding(7.2, 7, 6),
@@ -749,6 +1022,8 @@ function clearWorld() {
     }
   }
   entries = [];
+  cemeterySite = null;
+  cemeteryGraves = [];
   if (particleWorld) particleWorld.clear();
   if (softMatter) softMatter.clear();
   buildingGroups = [];
@@ -1415,7 +1690,7 @@ function drawWater(time) {
 }
 
 function drawEntry(entry) {
-  if (entry.removed || entry.softBody) return;
+  if (entry.removed || entry.softBody || entry.buried) return;
   const p = entry.body.getPosition();
   const screen = worldToScreen(p.x, p.y);
   const angle = entry.body.getAngle();
@@ -1708,7 +1983,7 @@ function drawNPCNames() {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   for (const entry of entries) {
-    if (entry.kind !== "npc" || entry.removed) continue;
+    if (entry.kind !== "npc" || entry.removed || entry.buried) continue;
     const position = entry.body.getPosition();
     const point = worldToScreen(position.x, position.y + 1.02);
     const genderMark = entry.gender === "femenino" ? "♀ " : "♂ ";
@@ -1770,6 +2045,7 @@ function draw(time) {
   }
   drawBackground();
   drawGround();
+  drawCemetery();
   drawEarthquakeFocus();
   drawWater(time);
   drawGravityWells(time);
@@ -1936,6 +2212,11 @@ function drawBlueImpactEffects() {
 
 function killNPC(entry, reason) {
   if (!entry || entry.dead || entry.removed) return;
+  const survivingPartner = entry.partner && !entry.partner.dead && !entry.partner.removed
+    ? entry.partner : null;
+  if (survivingPartner) beginNPCGrief(survivingPartner, entry);
+  entry.partner = null;
+  entry.relationship = null;
   entry.dead = true;
   if (reason !== "derrumbe" && reason !== "quemaduras") addBlueImpactEffect(entry);
   entry.aiState = "dead";
@@ -1948,6 +2229,24 @@ function killNPC(entry, reason) {
   // Solo se detiene la IA; no se convierte en estático ni se congela su posición.
   entry.body.setLinearDamping(0.12);
   entry.body.setAngularDamping(0.18);
+  if (activeWorld === "city" && cemeterySite) {
+    const grave = reserveCemeteryGrave(entry);
+    entry.grave = grave;
+    entry.buried = true;
+    entry.body.setTransform(V(grave.x, 0.86), entry.body.getAngle());
+    entry.body.setLinearVelocity(V(0, 0));
+    entry.body.setAngularVelocity(0);
+    if (typeof entry.body.setGravityScale === "function") entry.body.setGravityScale(0);
+    let fixture = entry.body.getFixtureList();
+    while (fixture) {
+      fixture.setSensor(true);
+      fixture = fixture.getNext();
+    }
+    entry.body.setAwake(false);
+    if (entry.home && entry.home.residents) {
+      entry.home.residents = entry.home.residents.filter(resident => resident !== entry);
+    }
+  }
   if (selected === entry) updateInspector();
   toast(reason === "caída de gran altura"
     ? "Una persona murió por una caída · efecto no gráfico"
@@ -2228,8 +2527,10 @@ function beginNPCConversation(speaker, listener, fact) {
   listener.conversationCooldown = Math.max(listener.conversationCooldown || 0, 5);
   speaker.needs.social = Math.max(0, speaker.needs.social - 0.48);
   listener.needs.social = Math.max(0, listener.needs.social - 0.42);
-  speaker.mood = listener.mood = "atento";
-  speaker.moodTimer = listener.moodTimer = 5.5;
+  if ((speaker.griefTimer || 0) <= 0) speaker.mood = "atento";
+  if ((listener.griefTimer || 0) <= 0) listener.mood = "atento";
+  speaker.moodTimer = (speaker.griefTimer || 0) > 0 ? speaker.griefTimer : 5.5;
+  listener.moodTimer = (listener.griefTimer || 0) > 0 ? listener.griefTimer : 5.5;
 
   if (fact) {
     const delivered = {
@@ -2395,9 +2696,21 @@ function leaveBuilding(entry, group, flee = false) {
   entry.insideBuilding = null;
   entry.targetBuilding = null;
   entry.floorLevel = 0;
-  entry.aiState = flee ? "flee" : "wandering";
-  entry.thought = flee ? "Alejándose del peligro" : "Volviendo a explorar";
-  entry.thinkTimer = flee ? 2.8 : 1.5;
+  // Después de una separación, termina de salir antes de caminar a su nueva casa.
+  const nextHome = entry.moveToHomeAfterExit;
+  if (nextHome && nextHome.structure && !nextHome.structure.removed) {
+    entry.targetBuilding = nextHome;
+    entry.currentPlan = { type: "move-after-separation", group: nextHome, partner: null };
+    entry.moveToHomeAfterExit = null;
+    entry.aiState = "approach";
+    entry.thought = "Se dirige a su nueva vivienda";
+    entry.thinkTimer = 1;
+  } else {
+    entry.aiState = flee ? "flee" : (entry.socialTarget ? "socializing" : "wandering");
+    entry.thought = flee ? "Alejándose del peligro" :
+      entry.socialTarget ? "Sale para encontrarse con otra persona" : "Volviendo a explorar";
+    entry.thinkTimer = flee ? 2.8 : 1.5;
+  }
   // No teletransportar: sale por el hueco y conserva la velocidad real.
   entry.walkDirection = entry.exitDirection || entry.walkDirection || 1;
 }
@@ -2520,7 +2833,7 @@ function updateNPCs(dt) {
     let velocity = body.getLinearVelocity();
     // Si intenta moverse sin avanzar, abandona la ruta bloqueada y busca otra.
     if (["approach", "leaving", "evacuating", "stairs", "working", "inside",
-      "wandering", "flee", "seeking-safety"].includes(entry.aiState)) {
+      "wandering", "flee", "seeking-safety", "socializing"].includes(entry.aiState)) {
       entry.stuckSampleTimer = (entry.stuckSampleTimer || 0) + dt;
       if (entry.stuckSampleTimer >= 0.8) {
         const currentPosition = body.getPosition();
@@ -2598,7 +2911,7 @@ function updateNPCs(dt) {
     let nearestCorpse = null;
     let corpseDistance = 8.5;
     for (const other of entries) {
-      if (other === entry || other.kind !== "npc" || !other.dead || other.removed) continue;
+      if (other === entry || other.kind !== "npc" || !other.dead || other.removed || other.buried) continue;
       const corpsePosition = other.body.getPosition();
       const dx = corpsePosition.x - position.x;
       const dy = corpsePosition.y - position.y;
@@ -3088,6 +3401,34 @@ function updateNPCs(dt) {
       }
     }
 
+    if (entry.aiState === "socializing" && !group) {
+      const targetPerson = entry.socialTarget;
+      if (!targetPerson || targetPerson.dead || targetPerson.removed || targetPerson.insideBuilding) {
+        entry.socialTarget = null;
+        entry.aiState = "wandering";
+        entry.thinkTimer = 0.8;
+      } else {
+        const targetPosition = targetPerson.body.getPosition();
+        const dx = targetPosition.x - position.x;
+        const distance = Math.hypot(dx, targetPosition.y - position.y);
+        if (distance <= 3.7) {
+          if ((entry.conversationCooldown || 0) <= 0 &&
+              (targetPerson.conversationCooldown || 0) <= 0) {
+            beginNPCConversation(entry, targetPerson, chooseNPCSharedFact(entry, targetPerson));
+          }
+          entry.socialTarget = null;
+          entry.aiState = "wandering";
+          entry.thinkTimer = 2.5;
+          entry.thought = "Terminó de conversar y decide qué hacer";
+        } else {
+          driveNPC(entry, Math.sign(dx), 0.9);
+          entry.thought = "Se acerca a conversar con " + targetPerson.name;
+          balanceNPC(entry);
+          continue;
+        }
+      }
+    }
+
     if (entry.aiState === "approach") {
       const target = entry.targetBuilding;
       if (!target || !target.structure || target.structure.removed || target.fireLevel > 0.015) {
@@ -3129,32 +3470,86 @@ function updateNPCs(dt) {
     }
 
     if (entry.thinkTimer <= 0) {
-      entry.thinkTimer = 1.8 + Math.random() * 3.2;
-      entry.walkDirection = Math.random() < 0.5 ? -1 : 1;
-      entry.thought = "Decidiendo qué hacer";
-      if (activeWorld === "city") {
-        let nearest = null, nearestDistance = Infinity;
-        for (const candidate of buildingGroups) {
-          if (!candidate.structure || candidate.structure.removed || candidate.fireLevel > 0.015 ||
-              candidate === entry.avoidBuilding) continue;
-          const door = candidate.structure.visual.doorway;
-          const distance = Math.hypot(door.x - position.x,
-            door.baseY - (position.y - entry.height * 0.5));
-          if (distance < nearestDistance) { nearestDistance = distance; nearest = candidate; }
-        }
-        const curiosityChance = clamp(
-          0.12 + (entry.needs.curiosity || 0) * 0.62 +
-          (entry.personality === "curioso" ? 0.18 : 0),
-          0.08, 0.92
-        );
-        if (nearest && nearestDistance < 5.5 && Math.random() < curiosityChance) {
-          entry.targetBuilding = nearest;
-          entry.aiState = "approach";
-          entry.currentPlan = { type: "explore", group: nearest, partner: null };
-          entry.thought = "Decidió explorar " + nearest.label.toLowerCase();
-          continue;
+      entry.thinkTimer = 2.2 + Math.random() * 2.1;
+      entry.decisionTimer = (entry.decisionTimer || 0) + 1;
+      const socialNeed = entry.needs.social || 0;
+      const curiosityNeed = entry.needs.curiosity || 0;
+      const socialUtility = socialNeed * (entry.personality === "sociable" ? 1.28 : 0.92);
+      let socialTarget = null, socialDistance = Infinity;
+      for (const candidate of entries) {
+        if (candidate === entry || candidate.kind !== "npc" || candidate.dead ||
+            candidate.removed || candidate.buried || candidate.insideBuilding ||
+            candidate.aiState === "flee" || candidate.aiState === "evacuating") continue;
+        const p = candidate.body.getPosition();
+        const distance = Math.hypot(p.x - position.x, p.y - position.y);
+        if (distance < socialDistance && distance < 10.5) {
+          socialDistance = distance;
+          socialTarget = candidate;
         }
       }
+      const usefulSocialTarget = socialTarget &&
+        socialUtility > 0.42 + socialDistance * 0.018;
+
+      let exploreTarget = null, bestExploreUtility = -Infinity;
+      for (const candidate of buildingGroups) {
+        if (!candidate.structure || candidate.structure.removed ||
+            candidate.fireLevel > 0.015 || candidate === entry.avoidBuilding ||
+            !candidate.structure.visual || !candidate.structure.visual.doorway) continue;
+        const door = candidate.structure.visual.doorway;
+        const distance = Math.hypot(door.x - position.x,
+          door.baseY - (position.y - entry.height * 0.5));
+        if (distance > 10) continue;
+        const recentlyVisited = (entry.goalHistory || []).includes(candidate);
+        const curiosityBoost = entry.personality === "curioso" ? 0.2 : 0;
+        const novelty = recentlyVisited ? -0.24 : 0.16;
+        const utility = curiosityNeed * 0.82 + curiosityBoost + novelty -
+          distance * 0.043;
+        if (utility > bestExploreUtility) {
+          bestExploreUtility = utility;
+          exploreTarget = candidate;
+        }
+      }
+
+      // Planifica según necesidades y recuerdos: socializar o explorar un lugar
+      // poco conocido. No elige el primer edificio ni una dirección a ciegas.
+      if (usefulSocialTarget && socialUtility >= bestExploreUtility) {
+        entry.socialTarget = socialTarget;
+        entry.lastGoal = "socializar";
+        entry.aiState = "socializing";
+        entry.thought = "Busca conversar con " + socialTarget.name;
+        continue;
+      }
+      if (exploreTarget && bestExploreUtility > 0.34 &&
+          bestExploreUtility > socialUtility * 0.72) {
+        entry.targetBuilding = exploreTarget;
+        entry.aiState = "approach";
+        entry.lastGoal = "explorar";
+        entry.currentPlan = { type: "explore", group: exploreTarget, partner: null };
+        entry.goalHistory = (entry.goalHistory || []).filter(group => group !== exploreTarget);
+        entry.goalHistory.push(exploreTarget);
+        if (entry.goalHistory.length > 5) entry.goalHistory.shift();
+        entry.thought = "Elige explorar " + exploreTarget.label.toLowerCase() +
+          " porque le interesa y aún lo conoce poco";
+        continue;
+      }
+
+      // Si no hay un objetivo prioritario, compara qué lado ofrece más espacio
+      // y se aleja de incendios o edificios que ya detectó como problemáticos.
+      const directionScore = direction => {
+        let score = Math.random() * 0.08;
+        for (const candidate of buildingGroups) {
+          if (!candidate.structure || candidate.structure.removed) continue;
+          const dx = candidate.centerX - position.x;
+          if (Math.sign(dx) !== direction) continue;
+          const distance = Math.abs(dx);
+          if (candidate.fireLevel > 0.015 && distance < 8) score -= (8 - distance) * 0.11;
+          if (candidate === entry.avoidBuilding && distance < 5) score -= (5 - distance) * 0.08;
+        }
+        return score;
+      };
+      entry.walkDirection = directionScore(-1) > directionScore(1) ? -1 : 1;
+      entry.lastGoal = "recorrer el barrio";
+      entry.thought = "Compara rutas y elige una zona más despejada";
     }
 
     if (activeWorld === "city") {
