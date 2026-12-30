@@ -249,6 +249,7 @@ function makePlane(x = -10, y = 7.5) {
   body.createFixture(new P.Box(2.0, 0.19), { density: 0.48, friction: 0.42, restitution: 0.08 });
   body.createFixture({ shape: new P.Box(0.62, 0.065, V(0.05, 0.17)), density: 0.18, friction: 0.4 });
   return addEntry(body, { kind: "plane", label: "Avión", color: "#e7edf0", width: 4.3, height: 0.82 });}
+
 function makeShip(x = 0, y = 2.3) {
   const material = SHIP_MATERIALS[selectedShipMaterial] || SHIP_MATERIALS.steel;
   const width = 5.46, height = 2.1;
@@ -498,7 +499,8 @@ function switchWorld(type) {
     toast("Escenario de ciudad 2D cargado");
   } else {
     buildOcean();    document.querySelector("#scene-name").textContent = "MAR / ESCENARIO 01";
-    activeSeaTool = "select";    document.querySelectorAll("[data-sea-tool]").forEach(button => button.classList.toggle("active", button.dataset.seaTool === "select"));
+    activeSeaTool = "select";
+    document.querySelectorAll("[data-sea-tool]").forEach(button => button.classList.toggle("active", button.dataset.seaTool === "select"));
     toast("Océano físico 2D cargado");
   }
   document.querySelectorAll("[data-world]").forEach(button => button.classList.toggle("active", button.dataset.world === type));
@@ -747,7 +749,8 @@ function drawPlaneCrashEffects() {
     ctx.translate(p.x, p.y);
     ctx.rotate(-(effect.angle || 0));    const flameSize = Math.max(3, view.scale * 0.16);
     for (let i = 0; i < 3; i++) {
-      const offset = (i - 1) * flameSize * 1.05;      ctx.globalAlpha = 0.86;
+      const offset = (i - 1) * flameSize * 1.05;
+      ctx.globalAlpha = 0.86;
       ctx.fillStyle = "#e66b35";
       ctx.beginPath();
       ctx.ellipse(offset, -flameSize * 0.17, flameSize * 0.48, flameSize * flicker, -0.18 * i, 0, Math.PI * 2);
@@ -996,7 +999,8 @@ function drawBackground() {
 function drawGround() {
   const groundY = (activeWorld === "ocean" ? -8 : 0) + (activeWorld === "city" && currentGroundMotion ? currentGroundMotion.y : 0);
   const p = worldToScreen(0, groundY);
-  const ground = ctx.createLinearGradient(0, p.y, 0, viewHeight);  if (activeWorld === "ocean") {
+  const ground = ctx.createLinearGradient(0, p.y, 0, viewHeight);
+  if (activeWorld === "ocean") {
     ground.addColorStop(0, "#82765f"); ground.addColorStop(1, "#4d5149");
   } else {
     ground.addColorStop(0, "#78866b"); ground.addColorStop(1, "#4b5a4e");
@@ -1246,6 +1250,7 @@ function drawEntry(entry) {
   }
   ctx.restore();
 }
+
 function drawSoftStructureSelection() {
   if (!selected || !selected.softBody || selected.softBody.removed) return;
   const nodes = selected.softBody.nodes;
@@ -1494,7 +1499,8 @@ function advanceEarthquake(dt) {
   if (event.elapsed >= event.duration + maxTravelDelay + 0.2) {
     earthquakeEvent = null;
     const zeroMotion = { x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0 };
-    zeroMotion.at = () => zeroMotion;    return zeroMotion;
+    zeroMotion.at = () => zeroMotion;
+    return zeroMotion;
   }
   const at = worldX => sampleEarthquakeMotion(event, worldX);
   const motion = at(view.x);
@@ -1743,7 +1749,8 @@ function rememberNPCFact(entry, fact) {
 }
 
 function npcHasMemory(entry, key) {
-  return !!(entry && Array.isArray(entry.memory) &&    entry.memory.some(memory => memory.key === key && memory.age < memory.ttl));
+  return !!(entry && Array.isArray(entry.memory) &&
+    entry.memory.some(memory => memory.key === key && memory.age < memory.ttl));
 }
 
 function observeNPCWorld(entry) {
@@ -1992,7 +1999,8 @@ function updateNPCCommunications(dt) {
     entry.moodTimer = Math.max(0, (entry.moodTimer || 0) - dt);
     if (entry.moodTimer <= 0 && entry.mood === "atento") entry.mood = "tranquilo";
     for (const memory of entry.memory || []) memory.age += dt;
-    entry.memory = (entry.memory || []).filter(memory => memory.age < memory.ttl);    if (entry.knownHazard) {
+    entry.memory = (entry.memory || []).filter(memory => memory.age < memory.ttl);
+    if (entry.knownHazard) {
       entry.knownHazard.age += dt;
       if (entry.knownHazard.age > 18) entry.knownHazard = null;
     }
@@ -2241,7 +2249,8 @@ function updateNPCs(dt) {
       } else if (entry.aiState === "stairs") {
         const ramp = group.physicsRamps && group.physicsRamps[entry.floorLevel];
         if (ramp) {
-          const dxToLower = ramp.lowerX - position.x;          const targetX = Math.abs(dxToLower) > 0.5 ? ramp.lowerX : ramp.upperX;
+          const dxToLower = ramp.lowerX - position.x;
+          const targetX = Math.abs(dxToLower) > 0.5 ? ramp.lowerX : ramp.upperX;
           driveNPC(entry, Math.sign(targetX - position.x), 1.0);
           if (position.y >= ramp.upperY - 0.55 &&
               Math.abs(position.x - ramp.upperX) < 1.05) {
@@ -2519,7 +2528,8 @@ function updateNPCFireExposure(dt) {
         const dx = node.x - p.x;
         const bodyBottom = p.y - 0.72;
         const bodyTop = p.y + 0.72;
-        const verticalGap = node.y < bodyBottom ? bodyBottom - node.y :          node.y > bodyTop ? node.y - bodyTop : 0;
+        const verticalGap = node.y < bodyBottom ? bodyBottom - node.y :
+          node.y > bodyTop ? node.y - bodyTop : 0;
         const distance = Math.hypot(dx, verticalGap);
         if (distance < nearestFlame) {
           nearestFlame = distance;
@@ -2855,7 +2865,8 @@ canvas.addEventListener("pointerdown", event => {
         last: point
       };
     } else {
-      pointerState = { type: "select", start: point, last: point };    }
+      pointerState = { type: "select", start: point, last: point };
+    }
   } else {
     selected = null;
     showSelection(null);
@@ -3104,7 +3115,8 @@ document.querySelector("#sea-level").addEventListener("input", event => {
 });
 document.querySelector("#wind-direction").addEventListener("change", event => {
   const direction = Number(event.target.value);
-  if (ocean) ocean.setWindDirection(direction);  if (atmosphere) atmosphere.setWind(atmosphere.windSpeed, direction);
+  if (ocean) ocean.setWindDirection(direction);
+  if (atmosphere) atmosphere.setWind(atmosphere.windSpeed, direction);
 });
 document.querySelector("#ship-material").addEventListener("change", event => {
   selectedShipMaterial = event.target.value;
