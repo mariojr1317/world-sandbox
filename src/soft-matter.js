@@ -516,7 +516,7 @@
           node.temp += 18 * node.fireIntensity * dt;
           // La llama visible decae lentamente; el combustible, no un temporizador,
           // determina cuándo termina realmente la combustión.
-          node.fireIntensity = Math.max(0, node.fireIntensity - dt * 0.0015);
+          node.fireIntensity = Math.max(0, node.fireIntensity - dt * 0.0006);
           node.fireSpreadTimer -= dt;
           if (node.fireSpreadTimer <= 0) {
             node.fireSpreadTimer = 0.55 + Math.random() * 0.65;
@@ -540,8 +540,8 @@
         }
         if (node.burning && node.fuel > 0) {
           node.temp += 34 * dt;
-          node.char = clamp(node.char + dt * 0.025, 0, 1);
-          const materialBurnRate = node.material === "rubber" ? 0.0135 : 0.0105;
+          node.char = clamp(node.char + dt * 0.009, 0, 1);
+          const materialBurnRate = node.material === "rubber" ? 0.005 : 0.0035;
           node.fuel = Math.max(0, node.fuel -
             dt * materialBurnRate * (0.8 + clamp(node.fireIntensity || 0, 0, 1) * 0.4));
           node.mass = node.baseMass * (1 - node.char * 0.28);
