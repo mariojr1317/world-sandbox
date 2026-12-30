@@ -199,7 +199,7 @@
           floorHeight,
         floorCount: floors,
         baseY,
-        doorway: { x: centerX, baseY, width: 0.92, height: 2.05 }
+        doorway: { x: centerX, baseY, width: 1.2, height: 2.05 }
         }
       });
     }
