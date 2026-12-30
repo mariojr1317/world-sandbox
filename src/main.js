@@ -2426,15 +2426,25 @@ function updateFireEffects(dt) {
       // La capa superficial de la fachada es un efecto visual de edificios;
       // los incendios materiales de barcos y otras mallas usan fireIntensity.
       if (structure.visual && structure.visual.type === "building" && surfaceIntensity > 0) {
-        surfaceIntensity = Math.max(0, surfaceIntensity - dt * 0.018);
+        if (!Number.isFinite(node.surfaceFuel)) node.surfaceFuel = 1;
+        if (node.surfaceFuel > 0) {
+          // El revestimiento superficial tiene una reserva finita: al agotarse,
+          // el fuego se apaga y esa zona ya no puede reavivarse hasta repararla.
+          node.surfaceFuel = Math.max(0, node.surfaceFuel - dt * (0.022 + surfaceIntensity * 0.018));
+          surfaceIntensity = Math.max(0, surfaceIntensity - dt * 0.018);
+          if (node.surfaceFuel <= 0) surfaceIntensity = 0;
+        } else {
+          surfaceIntensity = 0;
+        }
         node.surfaceFireIntensity = surfaceIntensity;
-        if (surfaceIntensity > 0.12) {
+        if (surfaceIntensity > 0.12 && node.surfaceFuel > 0) {
           node.surfaceFireSpreadTimer = (node.surfaceFireSpreadTimer || 0) - dt;
           if (node.surfaceFireSpreadTimer <= 0) {
             node.surfaceFireSpreadTimer = 0.42 + Math.random() * 0.48;
             if (Math.random() < 0.24) {
               const candidates = node.neighbors.filter(neighbor =>
-                neighbor && !neighbor.removed && (neighbor.surfaceFireIntensity || 0) < 0.12
+                neighbor && !neighbor.removed && (neighbor.surfaceFireIntensity || 0) < 0.12 &&
+                (!Number.isFinite(neighbor.surfaceFuel) || neighbor.surfaceFuel > 0)
               );
               if (candidates.length) {
                 const next = candidates[Math.floor(Math.random() * candidates.length)];
