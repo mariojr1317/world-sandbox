@@ -734,8 +734,8 @@ function updateNPCRelationshipDynamics(dt) {
       }
     }
 
-    if ((relationship.tension >= 0.88 && relationship.disagreements >= 4) ||
-        relationship.tension >= 0.99) {
+    if ((relationship.tension >= 0.82 && relationship.disagreements >= 4 &&
+        relationship.bond < 0.42) || relationship.tension >= 0.99) {
       endAdultNPCPartnership(person, partner, "desacuerdos");
     }
   }
@@ -869,7 +869,7 @@ function makeNPCWorker(workplace, job) {
 }
 
 function createCemeterySite() {
-  cemeterySite = { left: -30.5, baseY: 0, initialWidth: 8.8 };
+  cemeterySite = { left: 22.5, baseY: 0, initialWidth: 8.8 };
   cemeteryGraves = [];
 }
 
@@ -993,7 +993,11 @@ function addRandomCityBuildings(count = 8) {
   for (let i = 0; i < count; i++) {
     const floors = 2 + Math.floor(random() * 3);
     const columns = 3 + Math.floor(random() * 2);
-    const group = makeBuilding(-25 + i * 6.3 + random() * 1.8, floors, columns);
+    const x = -25 + i * 6.3 + random() * 1.8;
+    const width = (columns + 1) * 0.76;
+    const cemeteryRight = cemeterySite ? cemeterySite.left + cemeterySite.initialWidth : -Infinity;
+    if (cemeterySite && x < cemeteryRight + 1.0 && x + width + 1.0 > cemeterySite.left) continue;
+    const group = makeBuilding(x, floors, columns);
     if (group && group.structure) created++;
   }
   cityRandomSeed = seed;
@@ -4178,6 +4182,17 @@ canvas.addEventListener("wheel", event => {
 }, { passive: false });
 
 document.querySelectorAll("[data-world]").forEach(button => button.addEventListener("click", () => switchWorld(button.dataset.world)));
+const cemeteryViewButton = document.querySelector("#cemetery-view");
+if (cemeteryViewButton) cemeteryViewButton.addEventListener("click", () => {
+  if (activeWorld !== "city") switchWorld("city");
+  if (!cemeterySite) createCemeterySite();
+  const right = Math.max(cemeterySite.left + cemeterySite.initialWidth,
+    cemeteryGraves.length ? cemeteryGraves[cemeteryGraves.length - 1].x + 1.2 : cemeterySite.left + cemeterySite.initialWidth);
+  view.x = (cemeterySite.left + right) * 0.5;
+  view.y = 3.8;
+  view.scale = clamp(viewWidth / Math.max(10, right - cemeterySite.left + 2), 14, 34);
+  toast("Cementerio · " + cemeteryGraves.length + " sepultura(s)");
+});
 const landMapSelect = document.querySelector("#land-map");
 if (landMapSelect) landMapSelect.addEventListener("change", event => {
   landMapStyle = event.target.value; cityRandomSeed++;
