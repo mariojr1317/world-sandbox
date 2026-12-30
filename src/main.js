@@ -2457,14 +2457,14 @@ function updateFireEffects(dt) {
           y: node.y + 0.12,
           vx: air.x * 0.045 + (Math.random() - 0.5) * 0.18,
           vy: 0.45 + Math.random() * 0.55,
-          radius: 0.09 + Math.random() * 0.11,
-          age: 0, life: 3.8 + Math.random() * 2.2
+          radius: 0.14 + Math.random() * 0.16,
+          age: 0, life: 4.5 + Math.random() * 2.6
         });
         node.fireSmokeTimer = 0.22 + Math.random() * 0.35;
       }
 
       // Brasas visuales de corta duración; no tienen cuerpo físico ni dañan objetos.
-      if (intensity > 0.42 && fireEmberParticles.length < 180) {
+      if (intensity > 0.42 && fireEmberParticles.length < 360) {
         if (!Number.isFinite(node.fireEmberTimer)) node.fireEmberTimer = Math.random() * 0.35;
         node.fireEmberTimer -= dt;
         if (node.fireEmberTimer <= 0) {
@@ -2602,8 +2602,8 @@ function drawFireEffects(time) {
       const alpha = clamp(intensity, 0, 1);
       const phase = time * 0.012 + (node.row || 0) * 1.71 + (node.col || 0) * 2.37;
       const flicker = 0.78 + Math.sin(phase) * 0.13 + Math.sin(phase * 1.83 + 0.7) * 0.09;
-      const height = Math.max(4, view.scale * (0.18 + intensity * 0.48) * flicker);
-      const width = Math.max(2.5, height * (0.34 + 0.08 * Math.sin(phase * 1.2)));
+      const height = Math.max(18, view.scale * (1.65 + intensity * 2.75) * flicker);
+      const width = Math.max(12, height * (0.46 + 0.10 * Math.sin(phase * 1.2)));
 
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -2651,6 +2651,30 @@ function drawFireEffects(time) {
       ctx.quadraticCurveTo(width * 0.30, height * 0.02, -width * 0.25, height * 0.16);
       ctx.closePath();
       ctx.fill();
+
+      // Dos lenguas laterales amplían la silueta y rompen el aspecto de pequeñas velas.
+      for (let tongue = 0; tongue < 2; tongue++) {
+        const side = tongue === 0 ? -1 : 1;
+        const tongueX = side * width * (0.42 + 0.05 * Math.sin(phase + tongue));
+        const tongueHeight = height * (0.58 + 0.12 * Math.sin(phase * 1.4 + tongue * 2));
+        const tongueWidth = width * (0.48 + 0.08 * Math.cos(phase + tongue));
+        const tongueGradient = ctx.createLinearGradient(tongueX, height * 0.12, tongueX, -tongueHeight);
+        tongueGradient.addColorStop(0, "#ffb347");
+        tongueGradient.addColorStop(0.45, "#ff7130");
+        tongueGradient.addColorStop(1, "rgba(207, 53, 21, 0.02)");
+        ctx.globalAlpha = alpha * 0.86;
+        ctx.fillStyle = tongueGradient;
+        ctx.beginPath();
+        ctx.moveTo(tongueX - tongueWidth * 0.43, height * 0.12);
+        ctx.quadraticCurveTo(tongueX - tongueWidth * 0.62, -tongueHeight * 0.22,
+          tongueX - tongueWidth * 0.08, -tongueHeight * 0.68);
+        ctx.quadraticCurveTo(tongueX + tongueWidth * 0.28, -tongueHeight * 1.12,
+          tongueX + tongueWidth * 0.42, -tongueHeight * 0.44);
+        ctx.quadraticCurveTo(tongueX + tongueWidth * 0.68, height * 0.02,
+          tongueX - tongueX * 0.02, height * 0.16);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       // Núcleo pequeño amarillo-blanco que da sensación de temperatura intensa.
       ctx.globalAlpha = alpha * 0.72;
