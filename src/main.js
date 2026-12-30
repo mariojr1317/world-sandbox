@@ -943,6 +943,7 @@ function updateInspector() {
   } else if (selected.kind === "npc") {
     const states = {
       wandering: "Explorando", approach: "Buscando entrada", inside: "Dentro del edificio",
+      working: "Trabajando", repairing: "Reparando un edificio",
       stairs: "Usando escaleras", leaving: "Saliendo", evacuating: "Evacuando",
       flee: "Alejándose del peligro", falling: "Cayendo", dead: "Sin vida",
       covering: "Protegiéndose del terremoto", "seeking-safety": "Buscando una zona abierta",
@@ -2366,6 +2367,7 @@ function updateNPCs(dt) {
           }
           entry.thought = "Inspección terminada";
         } else {
+          entry.aiState = "repairing";
           entry.repairProgress = (entry.repairProgress || 0) + dt;
           entry.thought = "Repara daños del edificio (" + remainingWork + " elementos)";
           if (entry.repairProgress >= (entry.repairRequiredTime || 12)) {
