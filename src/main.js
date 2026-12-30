@@ -300,15 +300,21 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
     density: 0.32, friction: 0.55, restitution: 0.02
   });
   const direction = Math.random() < 0.5 ? -1 : 1;
-  const names = ["Lucía", "Mateo", "Nora", "Daniel", "Valeria", "Leo", "Sofía", "Alex", "Camila", "Samuel", "Mía", "Tomás"];
+  const gender = options.gender === "masculino" || options.gender === "femenino"
+    ? options.gender
+    : (Math.random() < 0.5 ? "masculino" : "femenino");
+  const femaleNames = ["Lucía", "Nora", "Valeria", "Sofía", "Camila", "Mía", "Elena", "Ana"];
+  const maleNames = ["Mateo", "Daniel", "Leo", "Samuel", "Tomás", "Andrés", "Diego", "Gabriel"];
+  const names = gender === "femenino" ? femaleNames : maleNames;
   const usedNames = new Set(entries.filter(item => item.kind === "npc").map(item => item.name));
   const availableNames = names.filter(candidate => !usedNames.has(candidate));
   const name = availableNames.length
     ? availableNames[Math.floor(Math.random() * availableNames.length)]
-    : "Vecino " + (entries.filter(item => item.kind === "npc").length + 1);
+    : (gender === "femenino" ? "Vecina " : "Vecino ") +
+      (entries.filter(item => item.kind === "npc").length + 1);
   const personality = ["sociable", "prudente", "curioso"][Math.floor(Math.random() * 3)];
   return addEntry(body, {
-    kind: "npc", label: "Persona · " + name, name, personality,
+    kind: "npc", label: "Persona · " + name, name, gender, personality,
     color: "#e6b77d", width: 0.46 * characterScale, height: 1.72 * characterScale,
     ageYears: options.isChild ? 0 : 20 + Math.floor(Math.random() * 25),
     isChild: !!options.isChild,
@@ -351,16 +357,17 @@ function assignNPCToHome(npc, home) {
   return true;
 }
 
-function makeHomeResident(home) {
+function makeHomeResident(home, gender = null) {
   if (!home || !home.structure || !home.structure.visual) return null;
   const doorway = home.structure.visual.doorway;
-  const npc = makeNPC(doorway ? doorway.x : home.centerX, 0.86);
+  const npc = makeNPC(doorway ? doorway.x : home.centerX, 0.86, { gender });
   assignNPCToHome(npc, home);
   return npc;
 }
 
 function makeNPCFamily(parentA, parentB, home) {
-  if (!parentA || !parentB || !home || !home.structure || parentA === parentB) return false;
+  if (!parentA || !parentB || !home || !home.structure || parentA === parentB ||
+      !parentA.gender || !parentB.gender || parentA.gender === parentB.gender) return false;
   const doorway = home.structure.visual && home.structure.visual.doorway;
   if (!doorway) return false;
 
@@ -459,8 +466,8 @@ function buildCity() {
     makeBuilding(-5.6, 1, 3, 0.9)
   ];
   const residents = [
-    makeHomeResident(homes[0]),
-    makeHomeResident(homes[0]),
+    makeHomeResident(homes[0], "femenino"),
+    makeHomeResident(homes[0], "masculino"),
     makeHomeResident(homes[1])
   ].filter(Boolean);
   if (residents.length >= 2) makeNPCFamily(residents[0], residents[1], homes[0]);
@@ -953,6 +960,7 @@ function updateInspector() {
       .sort((a, b) => a.age - b.age)[0];
     document.querySelector("#selection-detail").textContent =
       (selected.dead ? "Sin vida" : (states[selected.aiState] || "Decidiendo")) +
+      " · Género: " + (selected.gender || "no especificado") +
       (selected.homeLabel ? " · Vive en: " + selected.homeLabel : "") +
       " · Ánimo: " + (selected.mood || "tranquilo") +
       " · Personalidad: " + (selected.personality || "normal") +
@@ -1473,11 +1481,13 @@ function drawNPCNames() {
     if (entry.kind !== "npc" || entry.removed) continue;
     const position = entry.body.getPosition();
     const point = worldToScreen(position.x, position.y + 1.02);
+    const genderMark = entry.gender === "femenino" ? "♀ " : "♂ ";
+    const nameTag = genderMark + (entry.name || "Vecino");
     const label = entry.job
-      ? (entry.name || "Empleado") + " · " + entry.job
+      ? nameTag + " · " + entry.job
       : entry.isChild
-        ? (entry.name || "Familiar") + " · Hijo/a"
-        : entry.name || "Vecino";
+        ? nameTag + " · Hijo/a"
+        : nameTag;
     const width = Math.min(156, Math.max(38, ctx.measureText(label).width + 12));
     ctx.fillStyle = entry.dead ? "rgba(40,48,52,0.78)" : "rgba(248,248,239,0.9)";
     ctx.strokeStyle = "rgba(35,55,66,0.65)";
