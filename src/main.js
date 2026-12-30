@@ -446,6 +446,8 @@ function makeNPCWorker(workplace, job) {
   npc.aiState = "working";
   npc.thought = "Trabaja como " + job.toLowerCase();
   npc.thinkTimer = 2 + Math.random() * 3;
+  npc.workScanTimer = 0;
+  npc.repairProgress = 0;
   npc.label = "Persona · " + npc.name + " · " + job;
   workplace.employees = workplace.employees || [];
   workplace.employees.push(npc);
@@ -2382,6 +2384,8 @@ function updateNPCs(dt) {
           entry.thought = "Repara daños del edificio (" + remainingWork + " elementos)";
           if (entry.repairProgress >= (entry.repairRequiredTime || 12)) {
             softMatter.repairBody(group.structure);
+            syncSoftStructures();
+            syncBuildingPhysics(1 / 60);
             entry.repairTarget = null;
             entry.repairProgress = 0;
             if (group === entry.workplace) {
@@ -2406,7 +2410,7 @@ function updateNPCs(dt) {
           !entry.repairTarget && entry.aiState !== "evacuating" && entry.aiState !== "leaving") {
         entry.workScanTimer = Math.max(0, (entry.workScanTimer || 0) - dt);
         if (entry.workScanTimer <= 0) {
-          entry.workScanTimer = 6;
+          entry.workScanTimer = 2;
           const workerPosition = body.getPosition();
           let candidate = null;
           let nearestDistance = Infinity;
@@ -2424,7 +2428,7 @@ function updateNPCs(dt) {
           if (candidate) {
             entry.repairTarget = candidate;
             entry.repairProgress = 0;
-            entry.repairRequiredTime = clamp(7 + candidateWork * 0.018, 7, 20);
+            entry.repairRequiredTime = clamp(4 + candidateWork * 0.006, 4, 9);
             if (candidate !== group) {
               entry.aiState = "leaving";
               entry.thought = "Sale a reparar " + candidate.label.toLowerCase();
@@ -2535,20 +2539,62 @@ function updateNPCs(dt) {
     position = body.getPosition();
     velocity = body.getLinearVelocity();
 
+    // Reparación exterior dedicada: evita depender de que el NPC cruce
+    // correctamente una puerta o se registre dentro del edificio objetivo.
+    if (entry.job === "Técnico de mantenimiento" && entry.repairTarget &&
+        !group && entry.aiState !== "flee" && entry.aiState !== "evacuating") {
+      const target = entry.repairTarget;
+      if (!target.structure || target.structure.removed || target.fireLevel > 0.015) {
+        entry.repairTarget = null;
+        entry.repairProgress = 0;
+        entry.aiState = "wandering";
+        entry.thought = "Cancela el trabajo: el edificio no está disponible";
+        entry.thinkTimer = 0.2;
+      } else {
+        const serviceX = target.x - 0.9;
+        const dx = serviceX - position.x;
+        if (Math.abs(dx) > 0.72) {
+          entry.aiState = "approach";
+          entry.thought = "Se dirige a reparar " + target.label.toLowerCase();
+          driveNPC(entry, Math.sign(dx), 1.0);
+        } else {
+          entry.aiState = "repairing";
+          entry.thought = "Repara daños del edificio";
+          entry.repairProgress = (entry.repairProgress || 0) + dt;
+          const repairVelocity = body.getLinearVelocity();
+          body.applyForceToCenter(V(
+            -repairVelocity.x * body.getMass() * 4,
+            -repairVelocity.y * body.getMass() * 2
+          ), true);
+          if (entry.repairProgress >= (entry.repairRequiredTime || 6)) {
+            softMatter.repairBody(target.structure);
+            syncSoftStructures();
+            syncBuildingPhysics(1 / 60);
+            entry.repairTarget = null;
+            entry.repairProgress = 0;
+            entry.targetBuilding = null;
+            entry.aiState = "wandering";
+            entry.thinkTimer = 0.2;
+            entry.workScanTimer = 2;
+            entry.thought = "Edificio reparado; vuelve a su puesto";
+            toast("Mantenimiento completado · " + target.label);
+          }
+        }
+        balanceNPC(entry);
+        continue;
+      }
+    }
+
     if (entry.job === "Técnico de mantenimiento" &&
-        entry.aiState !== "approach" && entry.aiState !== "flee" &&
-        entry.aiState !== "evacuating") {
-      const destination = entry.repairTarget || entry.workplace;
+        !entry.repairTarget && entry.aiState !== "approach" &&
+        entry.aiState !== "flee" && entry.aiState !== "evacuating") {
+      const destination = entry.workplace;
       if (destination && destination.structure && !destination.structure.removed &&
           destination.fireLevel <= 0.015) {
         entry.targetBuilding = destination;
         entry.aiState = "approach";
-        entry.thought = entry.repairTarget
-          ? "Se dirige al edificio para repararlo"
-          : "Regresa a su puesto de trabajo";
+        entry.thought = "Regresa a su puesto de trabajo";
         entry.thinkTimer = 12;
-      } else if (entry.repairTarget === destination) {
-        entry.repairTarget = null;
       }
     }
 
