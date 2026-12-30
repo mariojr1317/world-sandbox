@@ -1680,8 +1680,8 @@ function chooseNPCSharedFact(speaker, listener) {
   const available = (speaker.memory || []).filter(fact =>
     fact.age < fact.ttl && !npcHasMemory(listener, fact.key)
   );
-  available.sort((a, b) => (b.priority * b.confidence - a.priority * a.confidence) -
-    (a.priority * a.confidence - b.priority * b.confidence));
+  available.sort((a, b) =>
+    (b.priority * b.confidence) - (a.priority * a.confidence));
   return available[0] || null;
 }
 
