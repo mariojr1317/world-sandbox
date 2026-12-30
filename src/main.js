@@ -299,7 +299,11 @@ function makeNPC(x = 1, y = 0.86) {
   });
   const direction = Math.random() < 0.5 ? -1 : 1;
   const names = ["Lucía", "Mateo", "Nora", "Daniel", "Valeria", "Leo", "Sofía", "Alex", "Camila", "Samuel", "Mía", "Tomás"];
-  const name = names[Math.floor(Math.random() * names.length)];
+  const usedNames = new Set(entries.filter(item => item.kind === "npc").map(item => item.name));
+  const availableNames = names.filter(candidate => !usedNames.has(candidate));
+  const name = availableNames.length
+    ? availableNames[Math.floor(Math.random() * availableNames.length)]
+    : "Vecino " + (entries.filter(item => item.kind === "npc").length + 1);
   const personality = ["sociable", "prudente", "curioso"][Math.floor(Math.random() * 3)];
   return addEntry(body, {
     kind: "npc", label: "Persona · " + name, name, personality,
@@ -325,16 +329,37 @@ function makeNPC(x = 1, y = 0.86) {
   });
 }
 
+function makeHomeResident(home) {
+  if (!home || !home.structure || !home.structure.visual) return null;
+  const doorway = home.structure.visual.doorway;
+  const npc = makeNPC(doorway ? doorway.x : home.centerX, 0.86);
+  home.isHome = true;
+  home.residentName = npc.name;
+  home.label = "Casa de " + npc.name;
+  for (const part of home.parts || []) part.label = home.label;
+  npc.home = home;
+  npc.homeLabel = home.label;
+  npc.insideBuilding = home;
+  npc.floorLevel = 0;
+  npc.aiState = "inside";
+  npc.thought = "Está en casa";
+  npc.thinkTimer = 4 + Math.random() * 5;
+  return npc;
+}
+
 function buildCity() {
   makeGround(0);
   makeBuilding(7.2, 7, 6);
   makeBuilding(15.1, 4, 5);
   makeCrate(-3.5, 4.5);
-  // Pequeño grupo inicial para que las conversaciones entre agentes se vean
-  // sin tener que crear manualmente a varias personas.
-  makeNPC(-1.8, 0.86);
-  makeNPC(0.2, 0.86);
-  makeNPC(2.2, 0.86);
+
+  // Tres viviendas pequeñas: cada vecino tiene una casa asignada.
+  const homes = [
+    makeBuilding(-15.0, 1, 3, 0.9),
+    makeBuilding(-10.3, 1, 3, 0.9),
+    makeBuilding(-5.6, 1, 3, 0.9)
+  ];
+  for (const home of homes) makeHomeResident(home);
   if (landMapStyle === "city") {
     generatedRandomBuildingCount = addRandomCityBuildings(cityRandomBuildingCount);
   } else {
@@ -789,6 +814,7 @@ function updateInspector() {
       .sort((a, b) => a.age - b.age)[0];
     document.querySelector("#selection-detail").textContent =
       (selected.dead ? "Sin vida" : (states[selected.aiState] || "Decidiendo")) +
+      (selected.homeLabel ? " · Vive en: " + selected.homeLabel : "") +
       " · Ánimo: " + (selected.mood || "tranquilo") +
       " · Personalidad: " + (selected.personality || "normal") +
       " · Recuerdos: " + (selected.memory || []).length +
@@ -1297,6 +1323,60 @@ function drawGravityWells(time) {
   }
 }
 
+function drawNPCNames() {
+  ctx.save();
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const entry of entries) {
+    if (entry.kind !== "npc" || entry.removed) continue;
+    const position = entry.body.getPosition();
+    const point = worldToScreen(position.x, position.y + 1.02);
+    const label = entry.name || "Vecino";
+    const width = Math.max(38, ctx.measureText(label).width + 12);
+    ctx.fillStyle = entry.dead ? "rgba(40,48,52,0.78)" : "rgba(248,248,239,0.9)";
+    ctx.strokeStyle = "rgba(35,55,66,0.65)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(point.x - width * 0.5, point.y - 8, width, 16, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = entry.dead ? "#e1e5e5" : "#263d4a";
+    ctx.fillText(label, point.x, point.y, width - 8);
+  }
+  ctx.restore();
+}
+
+function drawHomeDetails() {
+  if (activeWorld !== "city") return;
+  for (const home of buildingGroups) {
+    if (!home.isHome || !home.structure || home.structure.removed) continue;
+    const topRow = home.structure.grid[home.structure.rows - 1];
+    const left = topRow && topRow[0];
+    const right = topRow && topRow[topRow.length - 1];
+    if (!left || !right) continue;
+    const a = worldToScreen(left.x - 0.08, left.y + 0.02);
+    const b = worldToScreen((left.x + right.x) * 0.5, (left.y + right.y) * 0.5 + 0.46);
+    const c = worldToScreen(right.x + 0.08, right.y + 0.02);
+    ctx.save();
+    ctx.fillStyle = "#79513d";
+    ctx.strokeStyle = "#493d35";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = "bold 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#fff7e9";
+    ctx.fillText(home.residentName || "Hogar", b.x, b.y - 8);
+    ctx.restore();
+  }
+}
+
 function draw(time) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.save();
@@ -1314,8 +1394,10 @@ function draw(time) {
   drawBlueImpactEffects();
   if (particleWorld) particleWorld.draw(ctx, worldToScreen, view.scale);
   if (softMatter) softMatter.draw(ctx, worldToScreen, view.scale, showStructureDebug);
+  drawHomeDetails();
   drawFireEffects(time);
   for (const entry of entries) if (entry.kind === "npc") drawEntry(entry);
+  drawNPCNames();
   drawSoftStructureSelection();
   ctx.restore();
 }
@@ -1470,7 +1552,7 @@ function drawBlueImpactEffects() {
 function killNPC(entry, reason) {
   if (!entry || entry.dead || entry.removed) return;
   entry.dead = true;
-  if (reason !== "derrumbe") addBlueImpactEffect(entry);
+  if (reason !== "derrumbe" && reason !== "quemaduras") addBlueImpactEffect(entry);
   entry.aiState = "dead";
   entry.thought = "Sin vida";
   entry.deathReason = reason;
@@ -1486,7 +1568,9 @@ function killNPC(entry, reason) {
     ? "Una persona murió por una caída · efecto no gráfico"
     : reason === "derrumbe"
       ? "Una persona quedó atrapada en un derrumbe · efecto no gráfico"
-      : "Una persona murió por exposición al humo · efecto no gráfico");
+      : reason === "quemaduras"
+        ? "Una persona murió por quemaduras · efecto no gráfico"
+        : "Una persona murió por exposición al humo · efecto no gráfico");
 }
 
 function buildingFloorIntact(group, level) {
@@ -1888,7 +1972,10 @@ function updateNPCCommunications(dt) {
       (entry.personality === "sociable" ? 0.018 : 0.009), 0, 1);
     entry.needs.curiosity = clamp((entry.needs.curiosity || 0) + dt *
       (entry.personality === "curioso" ? 0.012 : 0.004), 0, 1);
-    entry.needs.rest = clamp((entry.needs.rest || 0) + dt * 0.002, 0, 1);
+    const restingAtHome = !!(entry.home && entry.insideBuilding === entry.home &&
+      entry.home.fireLevel <= 0.015 && !entry.dead);
+    entry.needs.rest = clamp((entry.needs.rest || 0) +
+      (restingAtHome ? -dt * 0.12 : dt * 0.002), 0, 1);
 
     entry.perceptionTimer = (entry.perceptionTimer || 0) - dt;
     if (entry.perceptionTimer <= 0) {
@@ -2058,6 +2145,17 @@ function updateNPCs(dt) {
       continue;
     }
 
+    if (!group && entry.home && entry.home.structure && !entry.home.structure.removed &&
+        entry.home.fireLevel <= 0.015 && entry.needs.rest > 0.82 &&
+        entry.aiState !== "flee" && entry.aiState !== "evacuating" &&
+        (entry.aiState !== "approach" || entry.targetBuilding !== entry.home)) {
+      entry.targetBuilding = entry.home;
+      entry.aiState = "approach";
+      entry.currentPlan = { type: "go-home", group: entry.home, partner: null };
+      entry.thought = "Vuelve a casa para descansar";
+      entry.thinkTimer = 9;
+    }
+
     if (group && group.structure && !group.structure.removed) {
       const door = group.structure.visual.doorway;
       entry.thinkTimer -= dt;
@@ -2069,6 +2167,23 @@ function updateNPCs(dt) {
       if (entry.health <= 0) {
         killNPC(entry, "exposición al humo");
         continue;
+      }
+
+      if (entry.home === group && group.fireLevel <= 0.015 &&
+          entry.needs.rest > 0.15 && entry.aiState !== "evacuating" &&
+          entry.aiState !== "leaving") {
+        entry.aiState = "resting";
+        entry.thought = "Descansa en su casa";
+        const restVelocity = body.getLinearVelocity();
+        body.applyForceToCenter(V(-restVelocity.x * body.getMass() * 3.2,
+          -restVelocity.y * body.getMass() * 2.4), true);
+        balanceNPC(entry);
+        continue;
+      }
+      if (entry.aiState === "resting") {
+        entry.aiState = "inside";
+        entry.thought = "Ya descansó y vuelve a su rutina";
+        entry.thinkTimer = 2;
       }
 
       position = body.getPosition();
@@ -2332,6 +2447,54 @@ function updateFireEffects(dt) {
   }
   fireSmokeParticles = fireSmokeParticles.filter(smoke => smoke.age < smoke.life);
 }
+function updateNPCFireExposure(dt) {
+  if (activeWorld !== "city") return;
+  const people = entries.filter(entry => entry.kind === "npc" && !entry.dead && !entry.removed);
+  for (const person of people) {
+    if (person.insideBuilding) continue; // El daño interior por humo ya se procesa en updateNPCs.
+    const p = person.body.getPosition();
+    let nearestFlame = Infinity;
+    let flameIntensity = 0;
+    let flameSourceX = p.x;
+    for (const group of buildingGroups) {
+      if (!group.structure || group.structure.removed || group.fireLevel <= 0.015) continue;
+      for (const node of group.structure.nodes) {
+        const intensity = Math.max(node.fireIntensity || 0, node.surfaceFireIntensity || 0);
+        if (intensity <= 0.16) continue;
+        const dx = node.x - p.x;
+        const bodyBottom = p.y - 0.72;
+        const bodyTop = p.y + 0.72;
+        const verticalGap = node.y < bodyBottom ? bodyBottom - node.y :
+          node.y > bodyTop ? node.y - bodyTop : 0;
+        const distance = Math.hypot(dx, verticalGap);
+        if (distance < nearestFlame) {
+          nearestFlame = distance;
+          flameIntensity = intensity;
+          flameSourceX = node.x;
+        }
+      }
+    }
+
+    if (nearestFlame < 0.46) {
+      person.health = Math.max(0, person.health - dt * (15 + flameIntensity * 26));
+      person.fireExposure = (person.fireExposure || 0) + dt;
+      person.mood = "asustado";
+      person.stress = Math.max(person.stress || 0, 0.9);
+      person.aiState = "flee";
+      person.walkDirection = p.x <= flameSourceX ? -1 : 1;
+      person.thinkTimer = Math.max(person.thinkTimer || 0, 3.2);
+      person.thought = "Se aleja de las llamas";
+      if (person.health <= 0) killNPC(person, "quemaduras");
+    } else if (nearestFlame < 2.6) {
+      person.smokeExposure = (person.smokeExposure || 0) + dt;
+      person.health = Math.max(0, person.health - dt * 0.65);
+      if (person.health <= 0) killNPC(person, "exposición al humo");
+    } else {
+      person.fireExposure = Math.max(0, (person.fireExposure || 0) - dt * 0.35);
+    }
+  }
+}
+
 function drawFireEffects(time) {
   for (const smoke of fireSmokeParticles) {
     const fade = Math.max(0, 1 - smoke.age / smoke.life);
@@ -2418,6 +2581,7 @@ function frame(time) {
       }
       processNPCBuildingCollapseImpacts();
       updateFireEffects(1 / 60);
+      updateNPCFireExposure(1 / 60);
       if (particleWorld) particleWorld.step(1 / 60, entries.concat(softMatter ? softMatter.getCollisionProxies() : []), {
         groundY: activeWorld === "ocean" ? -8 : 0,
         seabedY: activeWorld === "ocean" ? -8 : 0,
