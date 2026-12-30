@@ -1004,6 +1004,7 @@ function updateInspector() {
     document.querySelector("#selection-detail").textContent =
       (selected.dead ? "Sin vida" : (states[selected.aiState] || "Decidiendo")) +
       " · Género: " + (selected.gender || "no especificado") +
+      (Number.isFinite(selected.ageYears) ? " · Edad: " + Math.floor(selected.ageYears) + " años" : "") +
       (selected.homeLabel ? " · Vive en: " + selected.homeLabel : "") +
       " · Ánimo: " + (selected.mood || "tranquilo") +
       " · Personalidad: " + (selected.personality || "normal") +
@@ -1529,7 +1530,7 @@ function drawNPCNames() {
     const label = entry.job
       ? nameTag + " · " + entry.job
       : entry.isChild
-        ? nameTag + " · Hijo/a"
+        ? nameTag + " · " + Math.floor(entry.ageYears || 0) + " años"
         : nameTag;
     const width = Math.min(156, Math.max(38, ctx.measureText(label).width + 12));
     ctx.fillStyle = entry.dead ? "rgba(40,48,52,0.78)" : "rgba(248,248,239,0.9)";
@@ -2334,6 +2335,7 @@ function updateNPCs(dt) {
           entry.repairTarget = candidate;
           entry.repairProgress = 0;
           entry.repairRequiredTime = 5;
+          entry.repairTravelTimer = 0;
           if (group && candidate !== group) {
             entry.aiState = "leaving";
             entry.thought = "Sale a reparar " + candidate.label.toLowerCase();
@@ -2610,13 +2612,18 @@ function updateNPCs(dt) {
           ? leftServiceX
           : rightServiceX;
         const dx = serviceX - position.x;
-        if (Math.abs(dx) > 1.0) {
+        entry.repairTravelTimer = (entry.repairTravelTimer || 0) + dt;
+        const arrivedAtServicePoint = Math.abs(dx) <= 1.0;
+        const travelFallback = entry.repairTravelTimer >= 24;
+        if (!arrivedAtServicePoint && !travelFallback) {
           entry.aiState = "approach";
           entry.thought = "Se dirige a reparar " + target.label.toLowerCase();
           driveNPC(entry, Math.sign(dx), 1.0);
         } else {
           entry.aiState = "repairing";
-          entry.thought = "Repara daños del edificio";
+          entry.thought = arrivedAtServicePoint
+            ? "Repara daños del edificio"
+            : "Instala un equipo de reparación portátil";
           entry.repairProgress = (entry.repairProgress || 0) + dt;
           const repairVelocity = body.getLinearVelocity();
           body.applyForceToCenter(V(
@@ -2629,6 +2636,7 @@ function updateNPCs(dt) {
             syncBuildingPhysics(1 / 60);
             entry.repairTarget = null;
             entry.repairProgress = 0;
+            entry.repairTravelTimer = 0;
             entry.targetBuilding = null;
             entry.aiState = "wandering";
             entry.thinkTimer = 0.2;
