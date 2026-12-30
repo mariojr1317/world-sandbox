@@ -355,11 +355,31 @@ function makeHomeResident(home) {
   return npc;
 }
 
+function makeNPCWorker(workplace, job) {
+  if (!workplace || !workplace.structure || !workplace.structure.visual) return null;
+  const doorway = workplace.structure.visual.doorway;
+  if (!doorway) return null;
+  const npc = makeNPC(doorway.x, 0.86);
+  npc.job = job;
+  npc.workplace = workplace;
+  npc.insideBuilding = workplace;
+  npc.floorLevel = 0;
+  npc.targetFloor = 0;
+  npc.aiState = "working";
+  npc.thought = "Trabaja como " + job.toLowerCase();
+  npc.thinkTimer = 2 + Math.random() * 3;
+  npc.label = "Persona · " + npc.name + " · " + job;
+  workplace.employees = workplace.employees || [];
+  workplace.employees.push(npc);
+  return npc;
+}
+
 function buildCity() {
   makeGround(0);
-  makeBuilding(7.2, 7, 6);
-  makeBuilding(15.1, 4, 5);
-  makeCrate(-3.5, 4.5);
+  const mainBuildings = [
+    makeBuilding(7.2, 7, 6),
+    makeBuilding(15.1, 4, 5)
+  ];
 
   // Tres viviendas pequeñas: cada vecino tiene una casa asignada.
   const homes = [
@@ -368,6 +388,10 @@ function buildCity() {
     makeBuilding(-5.6, 1, 3, 0.9)
   ];
   for (const home of homes) makeHomeResident(home);
+
+  // Personal de los dos edificios principales.
+  makeNPCWorker(mainBuildings[0], "Recepcionista");
+  makeNPCWorker(mainBuildings[1], "Técnico de mantenimiento");
   if (landMapStyle === "city") {
     generatedRandomBuildingCount = addRandomCityBuildings(cityRandomBuildingCount);
   } else {
@@ -1372,8 +1396,8 @@ function drawNPCNames() {
     if (entry.kind !== "npc" || entry.removed) continue;
     const position = entry.body.getPosition();
     const point = worldToScreen(position.x, position.y + 1.02);
-    const label = entry.name || "Vecino";
-    const width = Math.max(38, ctx.measureText(label).width + 12);
+    const label = entry.job ? (entry.name || "Empleado") + " · " + entry.job : entry.name || "Vecino";
+    const width = Math.min(156, Math.max(38, ctx.measureText(label).width + 12));
     ctx.fillStyle = entry.dead ? "rgba(40,48,52,0.78)" : "rgba(248,248,239,0.9)";
     ctx.strokeStyle = "rgba(35,55,66,0.65)";
     ctx.lineWidth = 1;
@@ -2224,6 +2248,33 @@ function updateNPCs(dt) {
         entry.thinkTimer = 2;
       }
 
+      // Los empleados recorren su edificio y cambian de planta como parte de su jornada.
+      if (entry.job && group === entry.workplace &&
+          entry.aiState !== "evacuating" && entry.aiState !== "leaving" &&
+          entry.aiState !== "stairs") {
+        if (entry.aiState !== "working") entry.aiState = "working";
+        if (entry.thinkTimer <= 0) {
+          const highestWorkFloor = Math.min(group.floors - 1, 5);
+          if (entry.floorLevel < highestWorkFloor && Math.random() < 0.28) {
+            entry.targetFloor = entry.floorLevel + 1;
+            entry.aiState = "stairs";
+            entry.thought = "Se desplaza a otra planta para trabajar";
+          } else {
+            entry.walkDirection *= -1;
+            entry.thinkTimer = 3 + Math.random() * 5;
+            const activities = entry.job === "Recepcionista"
+              ? ["Atiende la recepción", "Organiza las visitas", "Revisa las entradas"]
+              : ["Revisa las instalaciones", "Hace mantenimiento", "Comprueba los equipos"];
+            entry.thought = activities[Math.floor(Math.random() * activities.length)];
+          }
+        }
+        if (entry.aiState === "working") {
+          driveNPC(entry, entry.walkDirection, 0.58);
+          balanceNPC(entry);
+          continue;
+        }
+      }
+
       position = body.getPosition();
       if (entry.aiState === "evacuating" || entry.aiState === "leaving") {
         if (entry.floorLevel > 0) {
@@ -2256,12 +2307,14 @@ function updateNPCs(dt) {
           if (position.y >= ramp.upperY - 0.55 &&
               Math.abs(position.x - ramp.upperX) < 1.05) {
             entry.floorLevel = entry.targetFloor;
-            entry.aiState = "inside";
-            entry.thought = "Llegó a la siguiente planta";
+            entry.aiState = entry.job && group === entry.workplace ? "working" : "inside";
+            entry.thought = entry.job && group === entry.workplace
+              ? "Continúa su jornada de trabajo"
+              : "Llegó a la siguiente planta";
             entry.thinkTimer = 4 + Math.random() * 8;
           }
         } else {
-          entry.aiState = "inside";
+          entry.aiState = entry.job && group === entry.workplace ? "working" : "inside";
           entry.thinkTimer = 1;
         }
       } else {
@@ -3214,4 +3267,3 @@ function init() {
   document.querySelector("#reset-btn").disabled = false;
   requestAnimationFrame(frame);
 }
-init();
