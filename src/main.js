@@ -116,7 +116,7 @@ function makeBuilding(x = 8.5, floors = 7, columns = 6, widthScale = 1) {
     // La primera rampa sube desde la izquierda hacia la derecha.
     // Desplaza la puerta al extremo derecho para que su hueco no coincida
     // con la hitbox diagonal de la escalera en la planta baja.
-    structure.visual.doorway.x = x + width - 0.78;
+    structure.visual.doorway.x = x + width - 1.0;
   }
   if (!structure) {
     toast("Límite de estructuras alcanzado");
@@ -383,6 +383,8 @@ function assignNPCToHome(npc, home) {
   home.label = "Casa de " + npc.name;
   for (const part of home.parts || []) part.label = home.label;
   home.residents = home.residents || [];
+  const residentIndex = Math.max(0, home.residents.indexOf(npc) >= 0
+    ? home.residents.indexOf(npc) : home.residents.length);
   if (!home.residents.includes(npc)) home.residents.push(npc);
   npc.home = home;
   npc.homeLabel = home.label;
@@ -391,7 +393,10 @@ function assignNPCToHome(npc, home) {
   npc.aiState = "inside";
   npc.thought = "Está en casa";
   npc.thinkTimer = 4 + Math.random() * 5;
-  if (doorway) npc.body.setTransform(V(doorway.x, 0.86), npc.body.getAngle());
+  if (doorway) {
+    const inward = Math.sign(home.centerX - doorway.x) || (residentIndex % 2 === 0 ? -1 : 1);
+    npc.body.setTransform(V(doorway.x + inward * 0.76, 0.86), npc.body.getAngle());
+  }
   return true;
 }
 
@@ -419,6 +424,10 @@ function makeNPCFamily(parentA, parentB, home) {
   home.label = "Casa de " + home.residentName;
   for (const part of home.parts || []) part.label = home.label;
 
+  const inward = Math.sign(home.centerX - doorway.x);
+  const familyPositions = inward
+    ? [doorway.x + inward * 0.62, doorway.x + inward * 0.98]
+    : [doorway.x - 0.72, doorway.x + 0.72];
   [parentA, parentB].forEach((parent, index) => {
     parent.partner = index === 0 ? parentB : parentA;
     parent.home = home;
@@ -427,7 +436,7 @@ function makeNPCFamily(parentA, parentB, home) {
     parent.floorLevel = 0;
     parent.aiState = "inside";
     parent.thought = "Está con su familia";
-    parent.body.setTransform(V(doorway.x + (index === 0 ? -0.32 : 0.32), 0.86),
+    parent.body.setTransform(V(familyPositions[index], 0.86),
       parent.body.getAngle());
     parent.body.setLinearVelocity(V(0, 0));
   });
@@ -630,7 +639,10 @@ function updateNPCFamilies(dt) {
 
     const doorway = home.structure.visual && home.structure.visual.doorway;
     if (!doorway) continue;
-    const child = makeNPC(doorway.x, 0.86 * 0.62, { scale: 0.62, isChild: true });
+    const childInward = Math.sign(home.centerX - doorway.x) ||
+      (home.familyMembers.length % 2 === 0 ? 1 : -1);
+    const child = makeNPC(doorway.x + childInward * 0.62, 0.86 * 0.62,
+      { scale: 0.62, isChild: true });
     child.familyHome = home;
     child.familyParents = parents;
     child.home = home;
@@ -652,7 +664,7 @@ function makeNPCWorker(workplace, job) {
   if (!workplace || !workplace.structure || !workplace.structure.visual) return null;
   const doorway = workplace.structure.visual.doorway;
   if (!doorway) return null;
-  const npc = makeNPC(doorway.x, 0.86);
+  const npc = makeNPC(doorway.x + (Math.sign(workplace.centerX - doorway.x) || 1) * 0.86, 0.86);
   npc.job = job;
   npc.workplace = workplace;
   npc.insideBuilding = workplace;
@@ -2820,6 +2832,22 @@ function updateNPCs(dt) {
         continue;
       }
 
+      // Al cruzar la entrada, avanza un poco hacia el interior antes de descansar
+      // o iniciar otra tarea. Así no se queda ocupando el hueco de la puerta.
+      if ((entry.doorwayClearanceTimer || 0) > 0 &&
+          entry.aiState !== "evacuating" && entry.aiState !== "leaving") {
+        const clearanceX = entry.doorwayClearanceX;
+        const dxToInterior = clearanceX - position.x;
+        entry.doorwayClearanceTimer = Math.max(0, entry.doorwayClearanceTimer - dt);
+        if (Number.isFinite(clearanceX) && Math.abs(dxToInterior) > 0.22 &&
+            entry.doorwayClearanceTimer > 0) {
+          driveNPC(entry, Math.sign(dxToInterior), 0.82);
+          balanceNPC(entry);
+          continue;
+        }
+        entry.doorwayClearanceTimer = 0;
+      }
+
       if (entry.home === group && group.fireLevel <= 0.015 &&
           entry.needs.rest > 0.15 && entry.aiState !== "evacuating" &&
           entry.aiState !== "leaving") {
@@ -3076,6 +3104,9 @@ function updateNPCs(dt) {
           entry.insideBuilding = target;
           entry.floorLevel = 0;
           entry.aiState = "inside";
+          const inward = Math.sign(target.centerX - door.x) || direction;
+          entry.doorwayClearanceX = door.x + inward * 0.82;
+          entry.doorwayClearanceTimer = 1.6;
           entry.needs.curiosity = Math.max(0, (entry.needs.curiosity || 0) - 0.32);
           entry.thought = "Entró a explorar el interior";
           entry.thinkTimer = 4 + Math.random() * 8;
