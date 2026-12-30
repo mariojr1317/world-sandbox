@@ -38,6 +38,7 @@ let accumulator = 0;
 let selected = null;
 let entries = [];
 let buildingGroups = [];
+let npcJobAssignmentTimer = 0;
 let pendingImpacts = [];
 let pendingPlaneCrashes = [];
 let pendingNPCImpacts = [];
@@ -2255,14 +2256,122 @@ function countBuildingRepairWork(group) {
   return getBuildingDamageState(group).work;
 }
 
+function assignAdultNPCJobs(dt) {
+  if (activeWorld !== "city") return;
+  npcJobAssignmentTimer = Math.max(0, npcJobAssignmentTimer - dt);
+  if (npcJobAssignmentTimer > 0) return;
+  npcJobAssignmentTimer = 2.5;
+  const workplaces = buildingGroups.filter(group =>
+    group && !group.isHome && group.structure && !group.structure.removed &&
+    group.fireLevel <= 0.015 && group.structure.visual && group.structure.visual.doorway
+  );
+  if (!workplaces.length) return;
+  const jobs = ["Recepcionista", "Técnico de mantenimiento", "Seguridad", "Limpieza",
+    "Comerciante", "Operador de instalaciones", "Archivista", "Conserje"];
+  const assignedAdults = entries.filter(person =>
+    person.kind === "npc" && !person.dead && !person.removed && !person.isChild &&
+    (person.ageYears || 0) >= 18 && person.job
+  );
+  const usedJobs = new Set(assignedAdults.map(person => person.job));
+  let jobIndex = 0;
+  const unemployed = entries.filter(person =>
+    person.kind === "npc" && !person.dead && !person.removed && !person.isChild &&
+    (person.ageYears || 0) >= 18 && !person.job && !person.workplace
+  );
+  for (const person of unemployed) {
+    let workplace = null, lowestLoad = Infinity;
+    for (const candidate of workplaces) {
+      const staff = (candidate.employees || []).filter(worker =>
+        worker && !worker.dead && !worker.removed
+      ).length;
+      const distance = Math.abs(candidate.centerX - person.body.getPosition().x);
+      const score = staff * 3 + distance * 0.025;
+      if (score < lowestLoad) { lowestLoad = score; workplace = candidate; }
+    }
+    if (!workplace) continue;
+    let job = null;
+    for (let attempt = 0; attempt < jobs.length; attempt++) {
+      const candidateJob = jobs[(jobIndex + attempt) % jobs.length];
+      if (!usedJobs.has(candidateJob)) {
+        job = candidateJob;
+        jobIndex = (jobIndex + attempt + 1) % jobs.length;
+        break;
+      }
+    }
+    if (!job) { job = jobs[jobIndex % jobs.length]; jobIndex = (jobIndex + 1) % jobs.length; }
+    usedJobs.add(job);
+    person.job = job;
+    person.workplace = workplace;
+    person.workScanTimer = job === "Técnico de mantenimiento" ? 0 : 8;
+    person.thinkTimer = 1;
+    person.currentPlan = { type: "go-to-work", group: workplace, partner: null };
+    person.label = "Persona · " + person.name + " · " + job;
+    workplace.employees = workplace.employees || [];
+    workplace.employees.push(person);
+    if (person.insideBuilding && person.insideBuilding !== workplace) {
+      person.aiState = "leaving";
+      person.exitDirection = person.body.getPosition().x >= person.insideBuilding.centerX ? 1 : -1;
+      person.thought = "Sale para comenzar su trabajo como " + job.toLowerCase();
+    } else if (person.insideBuilding === workplace) {
+      person.aiState = "working";
+      person.thought = "Comienza su trabajo como " + job.toLowerCase();
+    } else {
+      person.targetBuilding = workplace;
+      person.aiState = "approach";
+      person.thought = "Busca su puesto como " + job.toLowerCase();
+    }
+  }
+}
+
 function updateNPCs(dt) {
   updateNPCCommunications(dt);
   updateNPCFamilies(dt);
+  assignAdultNPCJobs(dt);
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
     const body = entry.body;
     let position = body.getPosition();
     let velocity = body.getLinearVelocity();
+    // Si intenta moverse sin avanzar, abandona la ruta bloqueada y busca otra.
+    if (["approach", "leaving", "evacuating", "stairs", "working", "inside",
+      "wandering", "flee", "seeking-safety"].includes(entry.aiState)) {
+      entry.stuckSampleTimer = (entry.stuckSampleTimer || 0) + dt;
+      if (entry.stuckSampleTimer >= 0.8) {
+        const currentPosition = body.getPosition();
+        const previousPosition = entry.stuckSamplePosition || currentPosition;
+        const moved = Math.hypot(currentPosition.x - previousPosition.x,
+          currentPosition.y - previousPosition.y);
+        const currentVelocity = body.getLinearVelocity();
+        if (moved < 0.075 && Math.abs(currentVelocity.x) < 0.16 &&
+            Math.abs(currentVelocity.y) < 0.16) {
+          entry.stuckTimer = (entry.stuckTimer || 0) + entry.stuckSampleTimer;
+        } else entry.stuckTimer = 0;
+        entry.stuckSamplePosition = { x: currentPosition.x, y: currentPosition.y };
+        entry.stuckSampleTimer = 0;
+        if ((entry.stuckTimer || 0) >= 3.2 &&
+            entry.aiState !== "resting" && entry.aiState !== "repairing") {
+          entry.stuckTimer = 0;
+          if (entry.insideBuilding && entry.insideBuilding.structure &&
+              !entry.insideBuilding.structure.removed) {
+            const blockedBuilding = entry.insideBuilding;
+            entry.avoidBuilding = blockedBuilding;
+            entry.targetBuilding = null;
+            entry.currentPlan = null;
+            entry.exitDirection = position.x >= blockedBuilding.centerX ? 1 : -1;
+            entry.aiState = "leaving";
+            entry.thought = "Busca otra salida porque el camino está bloqueado";
+          } else {
+            entry.targetBuilding = null;
+            entry.currentPlan = null;
+            entry.walkDirection = Math.random() < 0.5 ? -1 : 1;
+            entry.aiState = "wandering";
+            entry.thinkTimer = 1.5;
+            entry.thought = "Cambia de ruta para evitar quedarse atascado";
+          }
+        }
+      }
+    }
+
 
     // Los NPC detectan el movimiento local del suelo y se avisan entre vecinos.
     const currentQuake = earthquakeEvent;
@@ -3598,62 +3707,3 @@ document.querySelector("#ship-material").addEventListener("change", event => {
   selectedShipMaterial = event.target.value;
   toast("Material de casco para nuevos barcos: " + event.target.options[event.target.selectedIndex].text);
 });
-document.querySelector("#wind").addEventListener("input", event => {
-  const value = Number(event.target.value);
-  if (ocean) { ocean.configure({ wind: value }); ocean.weather = "custom"; }
-  if (atmosphere) atmosphere.setWind(value);
-  document.querySelector("#wind-value").textContent = String(value);
-  if (weatherSelect) weatherSelect.value = "custom";
-});
-document.querySelector("#rain").addEventListener("input", event => {
-  const value = Number(event.target.value);
-  if (ocean) { ocean.configure({ rain: value }); ocean.weather = "custom"; }
-  document.querySelector("#rain-value").textContent = Math.round(value * 100) + "%";
-  weatherSelect.value = "custom";
-});
-document.querySelector("#heat-temperature").addEventListener("input", event => {
-  document.querySelector("#heat-value").textContent = event.target.value + " °C";
-});
-document.querySelector("#speed").addEventListener("input", event => {
-  speed = Number(event.target.value);
-  document.querySelector("#speed-value").textContent = speed.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "×";
-});
-
-window.addEventListener("resize", resize);
-
-// Public bridge for the building/ship editor and community designs.
-window.WorldSandboxEditor = {
-  createDesign(design) {
-    if (!design || !["building", "ship"].includes(design.type)) throw new Error("Tipo de diseño no válido");
-    if (design.type === "building") {
-      const floors = clamp(Number(design.floors) || 5, 2, 21), columns = clamp(Number(design.columns) || 5, 2, 10);
-      const group = makeBuilding(view.x, floors, columns);
-      if (!group || !group.structure) throw new Error("No se pudo crear el edificio");
-      selected = group.parts[0]; showSelection(selected); return { type: "building", floors, columns };
-    }
-    const material = ["steel", "wood", "aluminium", "composite"].includes(design.material) ? design.material : "steel";
-    selectedShipMaterial = material;
-    const entry = makeShip(view.x, activeWorld === "ocean" ? 2.5 : 4.5);
-    if (!entry) throw new Error("No se pudo crear el barco");
-    selected = entry; showSelection(selected); return { type: "ship", material };
-  }
-};
-function init() {
-  if (!P || !ctx || !ocean || !particleWorld || !softMatter || !atmosphere) {
-    document.querySelector("#canvas-error").hidden = false;
-    statusEl.innerHTML = "<i></i> Error en el motor 2D";
-    return;
-  }
-  resize();
-  applyGravityScale();
-  if (atmosphere) atmosphere.setWind(2, 1);
-  switchWorld("city");
-  statusEl.classList.add("ready");
-  statusEl.innerHTML = "<i></i> Motor 2D listo";
-  document.querySelector("#physics-status").textContent = "Masa-resorte + aire + fluidos";
-  document.querySelector("#pause-btn").disabled = false;
-  document.querySelector("#reset-btn").disabled = false;
-  requestAnimationFrame(frame);
-}
-
-init();
