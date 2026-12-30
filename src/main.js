@@ -489,6 +489,7 @@ function formAdultNPCPartnership(personA, personB) {
       personA.dead || personB.dead || personA.removed || personB.removed ||
       personA.isChild || personB.isChild ||
       (personA.ageYears || 0) < 18 || (personB.ageYears || 0) < 18 ||
+      !personA.gender || !personB.gender || personA.gender === personB.gender ||
       personA.partner || personB.partner) return false;
 
   const previousHomes = [personA.home, personB.home].filter(Boolean);
@@ -764,6 +765,8 @@ function updateNPCRelationships(dt) {
   for (let i = 0; i < available.length; i++) {
     for (let j = i + 1; j < available.length; j++) {
       const a = available[i], b = available[j];
+      // En este simulador solo se forman parejas entre géneros diferentes.
+      if (!a.gender || !b.gender || a.gender === b.gender) continue;
       const pa = a.body.getPosition(), pb = b.body.getPosition();
       const distance = Math.hypot(pa.x - pb.x, pa.y - pb.y);
       const score = (a.needs.social || 0) + (b.needs.social || 0) +
