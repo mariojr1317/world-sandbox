@@ -330,6 +330,11 @@ function buildCity() {
   makeBuilding(7.2, 7, 6);
   makeBuilding(15.1, 4, 5);
   makeCrate(-3.5, 4.5);
+  // Pequeño grupo inicial para que las conversaciones entre agentes se vean
+  // sin tener que crear manualmente a varias personas.
+  makeNPC(-1.8, 0.86);
+  makeNPC(0.2, 0.86);
+  makeNPC(2.2, 0.86);
   if (landMapStyle === "city") {
     generatedRandomBuildingCount = addRandomCityBuildings(cityRandomBuildingCount);
   } else {
@@ -1756,6 +1761,7 @@ function beginNPCConversation(speaker, listener, fact) {
   speaker.needs.social = Math.max(0, speaker.needs.social - 0.48);
   listener.needs.social = Math.max(0, listener.needs.social - 0.42);
   speaker.mood = listener.mood = "atento";
+  speaker.moodTimer = listener.moodTimer = 5.5;
 
   if (fact) {
     const delivered = {
@@ -1774,7 +1780,7 @@ function beginNPCConversation(speaker, listener, fact) {
     return;
   }
 
-  const group = speaker.targetBuilding ||
+  const group = speaker.targetBuilding || speaker.sharedInterest || listener.sharedInterest ||
     (speaker.memory || []).filter(m => m.type === "building" && m.group && m.age < m.ttl)
       .map(m => m.group).find(g => g && g.structure && !g.structure.removed && g.fireLevel <= 0.015);
   if (group && speaker.personality !== "prudente" && listener.personality !== "prudente" &&
@@ -1869,6 +1875,8 @@ function updateNPCCommunications(dt) {
       entry.stress = Math.max(0, (entry.stress || 0) - dt * 0.08);
       if (entry.stress < 0.08 && entry.mood === "asustado") entry.mood = "tranquilo";
     }
+    entry.moodTimer = Math.max(0, (entry.moodTimer || 0) - dt);
+    if (entry.moodTimer <= 0 && entry.mood === "atento") entry.mood = "tranquilo";
     for (const memory of entry.memory || []) memory.age += dt;
     entry.memory = (entry.memory || []).filter(memory => memory.age < memory.ttl);
     if (entry.knownHazard) {
