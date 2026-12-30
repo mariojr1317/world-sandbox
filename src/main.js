@@ -2216,22 +2216,43 @@ function leaveBuilding(entry, group, flee = false) {
   entry.walkDirection = entry.exitDirection || entry.walkDirection || 1;
 }
 
-function countBuildingRepairWork(group) {
-  if (!group || !group.structure || group.structure.removed || group.fireLevel > 0.015) return 0;
+function getBuildingDamageState(group) {
+  if (!group || !group.structure || group.structure.removed || group.fireLevel > 0.015) {
+    return { work: 0, collapsed: false, brokenRatio: 0, displacedRatio: 0 };
+  }
   const structure = group.structure;
   let damagedSprings = 0;
+  let brokenSprings = 0;
   let damagedNodes = 0;
-  for (const spring of structure.springs) {
+  let displacedNodes = 0;
+  const springs = structure.springs || [];
+  const nodes = structure.nodes || [];
+
+  for (const spring of springs) {
+    if (spring.broken) brokenSprings++;
     if (spring.broken || (spring.damage || 0) > 0.025 ||
         (spring.seismicFatigue || 0) > 0.025 || (spring.strain || 0) > 0.18) {
       damagedSprings++;
     }
   }
-  for (const node of structure.nodes) {
+  for (const node of nodes) {
+    if (!node || node.removed) continue;
     const displacement = Math.hypot(node.x - node.restX, node.y - node.restY);
+    if (node.debris || displacement > 0.9) displacedNodes++;
     if (node.debris || (node.char || 0) > 0.04 || displacement > 0.42) damagedNodes++;
   }
-  return damagedSprings + Math.ceil(damagedNodes * 0.2);
+
+  const brokenRatio = springs.length ? brokenSprings / springs.length : 0;
+  const displacedRatio = nodes.length ? displacedNodes / nodes.length : 0;
+  const work = damagedSprings + Math.ceil(damagedNodes * 0.2);
+  // Un derrumbe severo necesita reconstruir toda la malla: reparar solo piezas
+  // sueltas no basta cuando se ha perdido gran parte de la estructura.
+  const collapsed = work > 0 && (brokenRatio >= 0.48 || displacedRatio >= 0.55);
+  return { work, collapsed, brokenRatio, displacedRatio };
+}
+
+function countBuildingRepairWork(group) {
+  return getBuildingDamageState(group).work;
 }
 
 function updateNPCs(dt) {
@@ -2321,20 +2342,26 @@ function updateNPCs(dt) {
         const workerPosition = body.getPosition();
         let candidate = null;
         let bestScore = -Infinity;
+        let candidateDamageState = null;
         for (const building of buildingGroups) {
-          const work = countBuildingRepairWork(building);
+          const damageState = getBuildingDamageState(building);
+          const work = damageState.work;
           if (!work) continue;
           const distance = Math.abs(building.centerX - workerPosition.x);
           const score = work * 2 - distance * 0.08;
           if (score > bestScore) {
             candidate = building;
+            candidateDamageState = damageState;
             bestScore = score;
           }
         }
         if (candidate) {
           entry.repairTarget = candidate;
+          entry.repairMode = candidateDamageState && candidateDamageState.collapsed ? "rebuild" : "repair";
           entry.repairProgress = 0;
-          entry.repairRequiredTime = 5;
+          entry.repairRequiredTime = entry.repairMode === "rebuild"
+            ? Math.max(12, 10 + (candidate.floors || 5) * 0.55)
+            : 5;
           entry.repairTravelTimer = 0;
           if (group && candidate !== group) {
             entry.aiState = "leaving";
@@ -2394,6 +2421,50 @@ function updateNPCs(dt) {
     if (entry.quakeResponse === "safe") {
       entry.aiState = "safe";
       entry.thought = "Permanece en un espacio abierto";
+      balanceNPC(entry);
+      continue;
+    }
+
+    // La reconstrucción completa no depende de que queden escaleras o pisos
+    // transitables. El equipo de mantenimiento restaura la malla desde fuera.
+    if (entry.job === "Técnico de mantenimiento" &&
+        entry.repairTarget && entry.repairMode === "rebuild") {
+      const target = entry.repairTarget;
+      if (!target.structure || target.structure.removed || target.fireLevel > 0.015) {
+        entry.repairTarget = null;
+        entry.repairMode = null;
+        entry.repairProgress = 0;
+        entry.repairTravelTimer = 0;
+        entry.aiState = group ? "inside" : "wandering";
+        entry.thought = "Reconstrucción suspendida: estructura no disponible";
+      } else {
+        entry.aiState = "repairing";
+        entry.thought = "Coordina la reconstrucción completa (" +
+          Math.floor((entry.repairProgress || 0) / Math.max(1, entry.repairRequiredTime || 12) * 100) +
+          "%)";
+        entry.repairProgress = (entry.repairProgress || 0) + dt;
+        const repairVelocity = body.getLinearVelocity();
+        body.applyForceToCenter(V(
+          -repairVelocity.x * body.getMass() * 4,
+          -repairVelocity.y * body.getMass() * 2
+        ), true);
+
+        if (entry.repairProgress >= (entry.repairRequiredTime || 12)) {
+          softMatter.repairBody(target.structure);
+          syncSoftStructures();
+          syncBuildingPhysics(1 / 60);
+          entry.repairTarget = null;
+          entry.repairMode = null;
+          entry.repairProgress = 0;
+          entry.repairTravelTimer = 0;
+          entry.targetBuilding = null;
+          entry.aiState = group === entry.workplace ? "working" : (group ? "inside" : "wandering");
+          entry.thinkTimer = 1;
+          entry.workScanTimer = 3;
+          entry.thought = "Reconstrucción completa; estructura restaurada";
+          toast("Reconstrucción completa · " + target.label);
+        }
+      }
       balanceNPC(entry);
       continue;
     }
