@@ -2245,6 +2245,14 @@ function killNPC(entry, reason) {
     entry.body.setAwake(false);
     if (entry.home && entry.home.residents) {
       entry.home.residents = entry.home.residents.filter(resident => resident !== entry);
+      const livingResidents = entry.home.residents.filter(resident =>
+        resident && !resident.dead && !resident.removed
+      );
+      entry.home.residentName = livingResidents.map(resident => resident.name).join(" y ");
+      entry.home.label = livingResidents.length
+        ? "Casa de " + entry.home.residentName
+        : "Vivienda disponible";
+      for (const part of entry.home.parts || []) part.label = entry.home.label;
     }
   }
   if (selected === entry) updateInspector();
@@ -2644,7 +2652,9 @@ function updateNPCCommunications(dt) {
       if (entry.stress < 0.08 && entry.mood === "asustado") entry.mood = "tranquilo";
     }
     entry.moodTimer = Math.max(0, (entry.moodTimer || 0) - dt);
-    if (entry.moodTimer <= 0 && entry.mood === "atento") entry.mood = "tranquilo";
+    if (entry.moodTimer <= 0 && (entry.mood === "atento" || entry.mood === "molesto")) {
+      entry.mood = "tranquilo";
+    }
     for (const memory of entry.memory || []) memory.age += dt;
     entry.memory = (entry.memory || []).filter(memory => memory.age < memory.ttl);
     if (entry.knownHazard) {
@@ -2862,6 +2872,7 @@ function updateNPCs(dt) {
           } else {
             entry.targetBuilding = null;
             entry.currentPlan = null;
+            entry.socialTarget = null;
             entry.walkDirection = Math.random() < 0.5 ? -1 : 1;
             entry.aiState = "wandering";
             entry.thinkTimer = 1.5;
