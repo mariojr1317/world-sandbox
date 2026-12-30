@@ -141,6 +141,11 @@ function makeBuilding(x = 8.5, floors = 7, columns = 6, widthScale = 1) {
   return group;
 }
 
+const NPC_COLLISION_CATEGORY = 0x0002;
+const BUILDING_INTERIOR_CATEGORY = 0x0004;
+const NPC_OUTSIDE_MASK = 0xFFF9; // Ignora NPC y plataformas interiores.
+const NPC_INSIDE_MASK = 0xFFFD;  // Ignora NPC, pero conserva pisos y escaleras.
+
 function createBuildingPhysics(group) {
   const structure = group.structure;
   const visual = structure && structure.visual;
@@ -157,7 +162,9 @@ function createBuildingPhysics(group) {
     const body = world.createKinematicBody({ position: V(group.centerX, level * floorHeight) });
     body.setUserData({ kind: "buildingFloor", group, floorLevel: level });
     const fixture = body.createFixture(new P.Box(halfWidth, 0.075), {
-      friction: 0.86, restitution: 0
+      friction: 0.86, restitution: 0,
+      filterCategoryBits: BUILDING_INTERIOR_CATEGORY,
+      filterMaskBits: 0xFFFF
     });
     group.physicsFloors.push({
       body, fixture, row, level, lastX: group.centerX,
@@ -181,7 +188,9 @@ function createBuildingPhysics(group) {
     const body = world.createKinematicBody({ position: V(centerX, centerY), angle });
     body.setUserData({ kind: "buildingStair", group, fromFloor: level, toFloor: level + 1 });
     const fixture = body.createFixture(new P.Box(length * 0.5, 0.105), {
-      friction: 0.92, restitution: 0
+      friction: 0.92, restitution: 0,
+      filterCategoryBits: BUILDING_INTERIOR_CATEGORY,
+      filterMaskBits: 0xFFFF
     });
     group.physicsRamps.push({
       body, fixture, level, direction, lowerX, upperX, lowerY, upperY,
@@ -291,8 +300,8 @@ function createNPCCharacterFixtures(body, scale) {
   // por lo que las personas no colisionan entre sí, pero sí con el escenario
   // y con los demás objetos físicos.
   const npcCollisionFilter = {
-    filterCategoryBits: 0x0002,
-    filterMaskBits: 0xFFFD
+    filterCategoryBits: NPC_COLLISION_CATEGORY,
+    filterMaskBits: NPC_OUTSIDE_MASK
   };
   return [
     body.createFixture(new P.Box(0.18 * scale, 0.54 * scale,
@@ -3644,12 +3653,58 @@ function updateNPCs(dt) {
     driveNPC(entry, entry.walkDirection, 0.82);
     balanceNPC(entry);
   }
+  syncNPCBuildingCollisionFilters();
+}
+
+function syncNPCBuildingCollisionFilters() {
+  for (const entry of entries) {
+    if (entry.kind !== "npc" || entry.removed || !entry.body) continue;
+    const inside = !!(entry.insideBuilding && entry.insideBuilding.structure &&
+      !entry.insideBuilding.structure.removed);
+    const mode = inside ? "inside" : "outside";
+    if (entry.buildingCollisionMode === mode) continue;
+
+    const maskBits = inside ? NPC_INSIDE_MASK : NPC_OUTSIDE_MASK;
+    for (const fixture of entry.characterFixtures || []) {
+      if (!fixture || typeof fixture.setFilterData !== "function") continue;
+      fixture.setFilterData({
+        categoryBits: NPC_COLLISION_CATEGORY,
+        maskBits,
+        groupIndex: 0
+      });
+    }
+    entry.buildingCollisionMode = mode;
+  }
 }
 
 function processNPCBuildingCollapseImpacts() {
   if (activeWorld !== "city") return;
   const people = entries.filter(entry => entry.kind === "npc" && !entry.dead && !entry.removed);
+  // Determina qué edificios alcanzaron el umbral de colapso. Esta comprobación
+  // no depende de que la persona esté dentro: los escombros también pueden
+  // alcanzar a NPC que estén fuera y atraviesen la estructura intacta.
+  const collapsedGroups = new Set();
+  for (const group of buildingGroups) {
+    const structure = group && group.structure;
+    if (!structure || structure.removed) continue;
+    const springs = structure.springs || [];
+    const nodes = structure.nodes || [];
+    const brokenRatio = springs.length
+      ? springs.filter(spring => spring.broken).length / springs.length
+      : 0;
+    const displacedRatio = nodes.length
+      ? nodes.filter(node => node && !node.removed &&
+          (node.debris || Math.hypot(node.x - node.restX, node.y - node.restY) > 0.9)
+        ).length / nodes.length
+      : 0;
+    if (brokenRatio >= 0.48 || displacedRatio >= 0.55) collapsedGroups.add(group);
+  }
+
   for (const person of people) {
+    if (person.insideBuilding && collapsedGroups.has(person.insideBuilding)) {
+      killNPC(person, "derrumbe");
+      continue;
+    }
     const p = person.body.getPosition();
     const footY = p.y - 0.72;
     const headY = p.y + 0.82;
