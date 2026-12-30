@@ -2157,7 +2157,8 @@ function updateNPCs(dt) {
           entry.insideBuilding = target;
           entry.floorLevel = 0;
           entry.aiState = "inside";
-          entry.thought = "Entró por la puerta";
+          entry.needs.curiosity = Math.max(0, (entry.needs.curiosity || 0) - 0.32);
+          entry.thought = "Entró a explorar el interior";
           entry.thinkTimer = 4 + Math.random() * 8;
           // Conserva gravedad, velocidad y colisiones al cruzar el umbral.
         }
@@ -2191,10 +2192,16 @@ function updateNPCs(dt) {
             door.baseY - (position.y - entry.height * 0.5));
           if (distance < nearestDistance) { nearestDistance = distance; nearest = candidate; }
         }
-        if (nearest && nearestDistance < 5.5 && Math.random() < 0.34) {
+        const curiosityChance = clamp(
+          0.12 + (entry.needs.curiosity || 0) * 0.62 +
+          (entry.personality === "curioso" ? 0.18 : 0),
+          0.08, 0.92
+        );
+        if (nearest && nearestDistance < 5.5 && Math.random() < curiosityChance) {
           entry.targetBuilding = nearest;
           entry.aiState = "approach";
-          entry.thought = "Quiere entrar en un edificio";
+          entry.currentPlan = { type: "explore", group: nearest, partner: null };
+          entry.thought = "Decidió explorar " + nearest.label.toLowerCase();
           continue;
         }
       }
