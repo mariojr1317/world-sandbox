@@ -112,6 +112,12 @@ function makeBuilding(x = 8.5, floors = 7, columns = 6, widthScale = 1) {
   const height = floors * floorHeight;
   const centerX = x + width * 0.5;
   const structure = softMatter.createBuildingStructure(centerX, 0, columns, floors, widthScale);
+  if (structure && floors > 1 && structure.visual && structure.visual.doorway) {
+    // La primera rampa sube desde la izquierda hacia la derecha.
+    // Desplaza la puerta al extremo derecho para que su hueco no coincida
+    // con la hitbox diagonal de la escalera en la planta baja.
+    structure.visual.doorway.x = x + width - 0.78;
+  }
   if (!structure) {
     toast("Límite de estructuras alcanzado");
     return { label: "Edificio", parts: [], x, floors, columns, structure: null };
