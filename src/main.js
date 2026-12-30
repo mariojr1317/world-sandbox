@@ -2430,8 +2430,8 @@ function updateFireEffects(dt) {
         if (node.surfaceFuel > 0) {
           // El revestimiento superficial tiene una reserva finita: al agotarse,
           // el fuego se apaga y esa zona ya no puede reavivarse hasta repararla.
-          node.surfaceFuel = Math.max(0, node.surfaceFuel - dt * (0.022 + surfaceIntensity * 0.018));
-          surfaceIntensity = Math.max(0, surfaceIntensity - dt * 0.018);
+          node.surfaceFuel = Math.max(0, node.surfaceFuel - dt * (0.006 + surfaceIntensity * 0.005));
+          surfaceIntensity = Math.max(0, surfaceIntensity - dt * 0.004);
           if (node.surfaceFuel <= 0) surfaceIntensity = 0;
         } else {
           surfaceIntensity = 0;
