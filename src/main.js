@@ -39,6 +39,8 @@ let selected = null;
 let entries = [];
 let buildingGroups = [];
 let npcJobAssignmentTimer = 0;
+let npcPartnerSearchTimer = 12;
+let npcHousingTimer = 30;
 let pendingImpacts = [];
 let pendingPlaneCrashes = [];
 let pendingNPCImpacts = [];
@@ -375,6 +377,8 @@ function assignNPCToHome(npc, home) {
   home.residentName = npc.name;
   home.label = "Casa de " + npc.name;
   for (const part of home.parts || []) part.label = home.label;
+  home.residents = home.residents || [];
+  if (!home.residents.includes(npc)) home.residents.push(npc);
   npc.home = home;
   npc.homeLabel = home.label;
   npc.insideBuilding = home;
@@ -402,6 +406,7 @@ function makeNPCFamily(parentA, parentB, home) {
 
   home.familyParents = [parentA, parentB];
   home.familyMembers = [parentA, parentB];
+  home.residents = [parentA, parentB];
   home.familyBirthTimer = 75;
   home.familyLimit = 4;
   home.isHome = true;
@@ -422,6 +427,169 @@ function makeNPCFamily(parentA, parentB, home) {
     parent.body.setLinearVelocity(V(0, 0));
   });
   return true;
+}
+
+
+function createResidentialHome(familySize = 2) {
+  const floors = familySize >= 3 ? 2 : 1;
+  const columns = 3;
+  const widthScale = 0.9;
+  const width = (columns + 1) * 0.76 * widthScale;
+  const gap = 1.35;
+  const existingHomes = buildingGroups.filter(group => group && group.isHome &&
+    group.structure && !group.structure.removed);
+  const leftMostHome = existingHomes.length
+    ? Math.min(...existingHomes.map(home => home.x))
+    : -15;
+  let x = leftMostHome - width - gap;
+  // Las nuevas casas continúan la hilera residencial y nunca se superponen
+  // con edificios, otras viviendas ni sus márgenes visuales.
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const overlaps = buildingGroups.some(group => group && group.structure &&
+      !group.structure.removed &&
+      x < group.x + group.width + 1.0 &&
+      x + width + 1.0 > group.x);
+    if (!overlaps) break;
+    x -= width + gap;
+  }
+  const home = makeBuilding(x, floors, columns, widthScale);
+  if (!home || !home.structure) return null;
+  home.isHome = true;
+  home.homeStyle = "suburban";
+  home.label = "Vivienda disponible";
+  home.residents = [];
+  home.familyMembers = [];
+  home.familyLimit = 4;
+  for (const part of home.parts || []) part.label = home.label;
+  toast("Se construyó una vivienda nueva en el barrio");
+  return home;
+}
+
+function formAdultNPCPartnership(personA, personB) {
+  if (!personA || !personB || personA === personB ||
+      personA.dead || personB.dead || personA.removed || personB.removed ||
+      personA.isChild || personB.isChild ||
+      (personA.ageYears || 0) < 18 || (personB.ageYears || 0) < 18 ||
+      personA.partner || personB.partner) return false;
+
+  const previousHomes = [personA.home, personB.home].filter(Boolean);
+  let home = previousHomes.find(candidate =>
+    candidate.isHome && candidate.structure && !candidate.structure.removed &&
+    (candidate.residents || []).includes(personA)
+  ) || previousHomes.find(candidate =>
+    candidate.isHome && candidate.structure && !candidate.structure.removed &&
+    (candidate.residents || []).includes(personB)
+  );
+
+  if (!home) {
+    home = buildingGroups.find(candidate =>
+      candidate && candidate.isHome && candidate.structure &&
+      !candidate.structure.removed && candidate.fireLevel <= 0.015 &&
+      !(candidate.residents || []).some(resident =>
+        resident && !resident.dead && !resident.removed
+      )
+    );
+  }
+  if (!home) home = createResidentialHome(2);
+  if (!home) {
+    toast("No se pudo encontrar espacio para una vivienda nueva");
+    return false;
+  }
+
+  for (const oldHome of previousHomes) {
+    if (oldHome === home) continue;
+    oldHome.residents = (oldHome.residents || []).filter(resident =>
+      resident !== personA && resident !== personB
+    );
+    oldHome.familyMembers = (oldHome.familyMembers || []).filter(member =>
+      member !== personA && member !== personB
+    );
+    if (oldHome.familyParents &&
+        oldHome.familyParents.some(parent => parent === personA || parent === personB)) {
+      oldHome.familyParents = null;
+      oldHome.familyBirthTimer = Infinity;
+    }
+    if (!(oldHome.residents || []).some(resident => resident && !resident.dead && !resident.removed)) {
+      oldHome.residentName = "";
+      oldHome.label = "Vivienda disponible";
+      for (const part of oldHome.parts || []) part.label = oldHome.label;
+    }
+  }
+
+  home.isHome = true;
+  home.residents = [personA, personB];
+  home.familyParents = [personA, personB];
+  home.familyMembers = [personA, personB];
+  home.familyLimit = 4;
+  home.familyBirthTimer = 75;
+  home.residentName = personA.name + " y " + personB.name;
+  home.label = "Casa de " + home.residentName;
+  for (const part of home.parts || []) part.label = home.label;
+
+  for (const person of [personA, personB]) {
+    person.partner = person === personA ? personB : personA;
+    person.home = home;
+    person.homeLabel = home.label;
+    person.partnerCandidate = null;
+    person.partnerMeetTimer = 0;
+    person.targetBuilding = home;
+    person.currentPlan = { type: "move-in-together", group: home, partner: null };
+    person.aiState = "approach";
+    person.thinkTimer = 2;
+    person.thought = "Se muda con " + person.partner.name;
+  }
+  toast(personA.name + " y " + personB.name + " se mudan juntos");
+  return true;
+}
+
+function updateNPCRelationships(dt) {
+  if (activeWorld !== "city") return;
+  npcPartnerSearchTimer = Math.max(0, npcPartnerSearchTimer - dt);
+  if (npcPartnerSearchTimer > 0) return;
+  npcPartnerSearchTimer = 22 + Math.random() * 12;
+
+  const available = entries.filter(person =>
+    person.kind === "npc" && !person.dead && !person.removed &&
+    !person.isChild && (person.ageYears || 0) >= 18 &&
+    !person.partner && !person.partnerCandidate &&
+    !person.repairTarget && person.aiState !== "evacuating" &&
+    person.aiState !== "flee"
+  );
+  if (available.length < 2) return;
+
+  // Prioriza personas sociables y con necesidad social alta; la distancia
+  // solo influye en la elección, no impide que se conozcan en la ciudad.
+  let chosenA = null, chosenB = null, bestScore = -Infinity;
+  for (let i = 0; i < available.length; i++) {
+    for (let j = i + 1; j < available.length; j++) {
+      const a = available[i], b = available[j];
+      const pa = a.body.getPosition(), pb = b.body.getPosition();
+      const distance = Math.hypot(pa.x - pb.x, pa.y - pb.y);
+      const score = (a.needs.social || 0) + (b.needs.social || 0) +
+        (a.personality === "sociable" ? 0.3 : 0) +
+        (b.personality === "sociable" ? 0.3 : 0) - distance * 0.012 +
+        Math.random() * 0.08;
+      if (score > bestScore) {
+        bestScore = score;
+        chosenA = a;
+        chosenB = b;
+      }
+    }
+  }
+  if (!chosenA || !chosenB) return;
+  for (const [person, candidate] of [[chosenA, chosenB], [chosenB, chosenA]]) {
+    person.partnerCandidate = candidate;
+    person.partnerMeetTimer = 55;
+    person.thought = "Busca conocer a " + candidate.name;
+    person.speech = "¿Nos conocemos?";
+    person.speechTimer = 2.2;
+    if (person.insideBuilding) {
+      person.exitDirection = person.body.getPosition().x >= person.insideBuilding.centerX ? 1 : -1;
+      person.aiState = "leaving";
+    } else {
+      person.aiState = "seeking-partner";
+    }
+  }
 }
 
 function updateNPCFamilies(dt) {
@@ -2326,6 +2494,7 @@ function assignAdultNPCJobs(dt) {
 function updateNPCs(dt) {
   updateNPCCommunications(dt);
   updateNPCFamilies(dt);
+  updateNPCRelationships(dt);
   assignAdultNPCJobs(dt);
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
@@ -2440,6 +2609,50 @@ function updateNPCs(dt) {
     }
 
     const group = entry.insideBuilding;
+
+    // Los adultos salen de edificios y caminan para encontrarse con la persona
+    // que están conociendo. No se teletransportan para formar la pareja.
+    if (entry.partnerCandidate) {
+      const candidate = entry.partnerCandidate;
+      entry.partnerMeetTimer = Math.max(0, (entry.partnerMeetTimer || 0) - dt);
+      if (candidate.dead || candidate.removed || candidate.partner ||
+          candidate.partnerCandidate !== entry || entry.partnerMeetTimer <= 0) {
+        if (candidate.partnerCandidate === entry) {
+          candidate.partnerCandidate = null;
+          candidate.partnerMeetTimer = 0;
+          candidate.aiState = candidate.insideBuilding ? "inside" : "wandering";
+        }
+        entry.partnerCandidate = null;
+        entry.partnerMeetTimer = 0;
+        entry.aiState = group ? "inside" : "wandering";
+        entry.thought = "Continúa con su día";
+      } else if (group && entry.aiState !== "evacuating" &&
+          entry.aiState !== "flee" && entry.aiState !== "leaving") {
+        entry.exitDirection = position.x >= group.centerX ? 1 : -1;
+        entry.aiState = "leaving";
+        entry.thought = "Sale para encontrarse con " + candidate.name;
+      }
+    }
+
+    if (!group && entry.partnerCandidate &&
+        entry.aiState !== "flee" && entry.aiState !== "evacuating") {
+      const candidate = entry.partnerCandidate;
+      const candidatePosition = candidate.body.getPosition();
+      const dx = candidatePosition.x - position.x;
+      const distance = Math.hypot(dx, candidatePosition.y - position.y);
+      if (!candidate.insideBuilding && distance < 4.2) {
+        if (formAdultNPCPartnership(entry, candidate)) {
+          entry.partnerCandidate = null;
+          candidate.partnerCandidate = null;
+          continue;
+        }
+      }
+      entry.aiState = "seeking-partner";
+      entry.thought = "Camina para encontrarse con " + candidate.name;
+      driveNPC(entry, Math.sign(dx) || entry.walkDirection, 0.88);
+      balanceNPC(entry);
+      continue;
+    }
 
     // La inspección no depende de que el técnico esté dentro de su oficina.
     if (entry.job === "Técnico de mantenimiento" && !entry.repairTarget &&
