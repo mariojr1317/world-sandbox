@@ -78,6 +78,7 @@
             materialProps: options.nodeMaterialAt ? (MATERIALS[options.nodeMaterialAt(row, col, rows, cols)] || mat) : mat,
             temp: this.ambientTemperature,
             wetness: 0, moisture: 0, burning: false, char: 0,
+            fuel: 1, surfaceFuel: options.visual && options.visual.type === "building" ? 1 : 0,
             fireIntensity: 0, fireSpreadTimer: 0, fireSmokeTimer: 0,
             surfaceFireIntensity: 0, surfaceFireSpreadTimer: 0, neighbors: [],
             foundation: row < body.foundationRows,
@@ -247,6 +248,8 @@
         node.temp = this.ambientTemperature;
         node.wetness = node.moisture = node.char = 0;
         node.burning = false; node.molten = false; node.debris = false;
+        node.fuel = Number.isFinite((node.materialProps || target.materialProps).ignition) ? 1 : 0;
+        node.surfaceFuel = target.visual && target.visual.type === "building" ? 1 : 0;
         node.fireIntensity = 0; node.fireSpreadTimer = 0; node.fireSmokeTimer = 0;
         node.surfaceFireIntensity = 0; node.surfaceFireSpreadTimer = 0;
         node.mass = node.baseMass;
@@ -364,6 +367,8 @@
           // structural mesh. The surface layer remains visual; node temperature
           // and spring thermal damage are simulated separately.
           if (body.visual && body.visual.type === "building") {
+            if (!Number.isFinite(node.surfaceFuel)) node.surfaceFuel = 1;
+            if (node.surfaceFuel <= 0) continue;
             node.surfaceFireIntensity = Math.max(
               node.surfaceFireIntensity || 0,
               0.48 + falloff * 0.38
@@ -377,7 +382,8 @@
           const heat = 245 + falloff * 85;
           node.temp = Math.max(node.temp, heat);
           const canBurn = Number.isFinite(nodeMat.ignition) &&
-            nodeMat.ignition < Infinity && node.wetness < 0.8 && node.moisture < 0.8;
+            nodeMat.ignition < Infinity && node.fuel > 0 &&
+            node.wetness < 0.8 && node.moisture < 0.8;
           if (canBurn && node.temp >= nodeMat.ignition) {
             const intensity = 0.25 + falloff * 0.35;
             node.fireIntensity = Math.max(node.fireIntensity || 0, intensity);
@@ -498,21 +504,25 @@
       for (const node of body.nodes) {
         if (node.removed) continue;
         const nodeMat = node.materialProps || mat;
+        if (!Number.isFinite(node.fuel)) node.fuel = Number.isFinite(nodeMat.ignition) ? 1 : 0;
         let delta = (this.ambientTemperature - node.temp) * (env.waterSurfaceAt && node.wetness > 0.1 ? 0.08 : 0.012) * dt;
         const surfaceFire = clamp(node.surfaceFireIntensity || 0, 0, 1);
         if (surfaceFire > 0.01) {
           // Sustained facade flames heat non-combustible structural material too.
           node.temp += 24 * surfaceFire * dt;
         }
-        if (node.fireIntensity > 0.01) {
+        if (node.fireIntensity > 0.01 && node.fuel > 0) {
           node.burning = true;
           node.temp += 18 * node.fireIntensity * dt;
-          node.fireIntensity = Math.max(0, node.fireIntensity - dt * 0.008);
+          // La llama visible decae lentamente; el combustible, no un temporizador,
+          // determina cuándo termina realmente la combustión.
+          node.fireIntensity = Math.max(0, node.fireIntensity - dt * 0.0015);
           node.fireSpreadTimer -= dt;
           if (node.fireSpreadTimer <= 0) {
             node.fireSpreadTimer = 0.55 + Math.random() * 0.65;
             const combustibleNeighbors = node.neighbors.filter(neighbor => {
-              if (!neighbor || neighbor.removed || (neighbor.fireIntensity || 0) > 0.04) return false;
+              if (!neighbor || neighbor.removed || (neighbor.fireIntensity || 0) > 0.04 ||
+                  !(neighbor.fuel > 0)) return false;
               const neighborMat = neighbor.materialProps || neighbor.body.materialProps;
               return Number.isFinite(neighborMat.ignition) &&
                 neighbor.wetness < 0.8 && neighbor.moisture < 0.8;
@@ -528,13 +538,21 @@
         } else if (!Number.isFinite(nodeMat.ignition)) {
           node.burning = false;
         }
-        if (node.burning) {
+        if (node.burning && node.fuel > 0) {
           node.temp += 34 * dt;
           node.char = clamp(node.char + dt * 0.025, 0, 1);
+          const materialBurnRate = node.material === "rubber" ? 0.0135 : 0.0105;
+          node.fuel = Math.max(0, node.fuel -
+            dt * materialBurnRate * (0.8 + clamp(node.fireIntensity || 0, 0, 1) * 0.4));
           node.mass = node.baseMass * (1 - node.char * 0.28);
         }
+        if (Number.isFinite(nodeMat.ignition) && node.fuel <= 0) {
+          node.burning = false;
+          node.fireIntensity = 0;
+          node.fireSpreadTimer = 0;
+        }
         node.temp += delta;
-        if (Number.isFinite(nodeMat.ignition) && node.temp >= nodeMat.ignition &&
+        if (node.fuel > 0 && Number.isFinite(nodeMat.ignition) && node.temp >= nodeMat.ignition &&
             node.wetness < 0.8 && node.moisture < 0.8) {
           node.burning = true;
           node.fireIntensity = Math.max(node.fireIntensity || 0, 0.18);
