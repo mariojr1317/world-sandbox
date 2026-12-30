@@ -298,18 +298,30 @@ function makeNPC(x = 1, y = 0.86) {
     density: 0.32, friction: 0.55, restitution: 0.02
   });
   const direction = Math.random() < 0.5 ? -1 : 1;
+  const names = ["Lucía", "Mateo", "Nora", "Daniel", "Valeria", "Leo", "Sofía", "Alex", "Camila", "Samuel", "Mía", "Tomás"];
+  const name = names[Math.floor(Math.random() * names.length)];
+  const personality = ["sociable", "prudente", "curioso"][Math.floor(Math.random() * 3)];
   return addEntry(body, {
-    kind: "npc", label: "Persona", color: "#e6b77d", width: 0.46, height: 1.72,
+    kind: "npc", label: "Persona · " + name, name, personality,
+    color: "#e6b77d", width: 0.46, height: 1.72,
     walkDirection: direction, walkTimer: 1 + Math.random() * 3,
     aiState: "wandering", thought: "Explorando", thinkTimer: 1 + Math.random() * 2,
     targetBuilding: null, insideBuilding: null, floorLevel: 0, targetFloor: 0,
     health: 100, dead: false, airborne: false, fallPeakY: y,
     maxDownwardSpeed: 0, smokeExposure: 0,
-    personality: ["sociable", "prudente", "curioso"][Math.floor(Math.random() * 3)],
     mood: "tranquilo", stress: 0,
-    socialTimer: 1 + Math.random() * 3, speech: "", speechTimer: 0,
+    needs: {
+      social: Math.random() * 0.55,
+      curiosity: personality === "curioso" ? 0.82 : 0.35 + Math.random() * 0.35,
+      rest: Math.random() * 0.25
+    },
+    memory: [], beliefs: Object.create(null),
+    perceptionTimer: Math.random() * 0.6,
+    conversationCooldown: 1 + Math.random() * 4,
+    speech: "", speechTimer: 0,
     quakeEventRef: null, quakeBroadcastEventRef: null,
-    quakeResponse: null, safeTargetX: null, covering: false
+    quakeResponse: null, safeTargetX: null, covering: false,
+    avoidBuilding: null, knownHazard: null, currentPlan: null
   });
 }
 
@@ -768,9 +780,14 @@ function updateInspector() {
       covering: "Protegiéndose del terremoto", "seeking-safety": "Buscando una zona abierta",
       safe: "En una zona segura"
     };
+    const lastMemory = (selected.memory || []).filter(memory => memory.age < memory.ttl)
+      .sort((a, b) => a.age - b.age)[0];
     document.querySelector("#selection-detail").textContent =
       (selected.dead ? "Sin vida" : (states[selected.aiState] || "Decidiendo")) +
       " · Ánimo: " + (selected.mood || "tranquilo") +
+      " · Personalidad: " + (selected.personality || "normal") +
+      " · Recuerdos: " + (selected.memory || []).length +
+      (lastMemory ? " · Recuerda: " + lastMemory.detail : "") +
       " · Pensamiento: " + (selected.thought || "Decidiendo") +
       " · Salud: " + Math.round(selected.health) + "%";
   }
@@ -1569,9 +1586,248 @@ function findSafeShelterX(originX) {
   return nearestSafe === null ? safest : nearestSafe;
 }
 
+function rememberNPCFact(entry, fact) {
+  if (!entry || !fact || !fact.key) return null;
+  if (!Array.isArray(entry.memory)) entry.memory = [];
+  const existing = entry.memory.find(item => item.key === fact.key);
+  if (existing) {
+    existing.age = 0;
+    existing.confidence = Math.max(existing.confidence || 0, fact.confidence || 0.85);
+    existing.detail = fact.detail || existing.detail;
+    existing.group = fact.group || existing.group;
+    existing.event = fact.event || existing.event;
+    return existing;
+  }
+  const memory = {
+    key: fact.key,
+    type: fact.type || "observation",
+    detail: fact.detail || "",
+    x: Number.isFinite(fact.x) ? fact.x : 0,
+    y: Number.isFinite(fact.y) ? fact.y : 0,
+    group: fact.group || null,
+    event: fact.event || null,
+    priority: Number.isFinite(fact.priority) ? fact.priority : 0.4,
+    confidence: Number.isFinite(fact.confidence) ? fact.confidence : 0.85,
+    age: 0,
+    ttl: Number.isFinite(fact.ttl) ? fact.ttl : 24,
+    heardFrom: fact.heardFrom || null
+  };
+  entry.memory.push(memory);
+  if (entry.memory.length > 18) {
+    entry.memory.sort((a, b) => (b.priority - a.priority) || (a.age - b.age));
+    entry.memory.length = 18;
+  }
+  entry.beliefs[fact.key] = { type: memory.type, confidence: memory.confidence, detail: memory.detail };
+  return memory;
+}
+
+function npcHasMemory(entry, key) {
+  return !!(entry && Array.isArray(entry.memory) &&
+    entry.memory.some(memory => memory.key === key && memory.age < memory.ttl));
+}
+
+function observeNPCWorld(entry) {
+  const p = entry.body.getPosition();
+  for (const group of buildingGroups) {
+    if (!group || !group.structure || group.structure.removed) continue;
+    const dx = group.centerX - p.x;
+    const dy = group.baseY + group.height * 0.5 - p.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance > 11.5 || Math.abs(dy) > 9.5) continue;
+
+    if (group.fireLevel > 0.015) {
+      rememberNPCFact(entry, {
+        key: "fire:" + Math.round(group.centerX * 10),
+        type: "fire",
+        detail: "Hay fuego o humo en " + group.label.toLowerCase(),
+        x: group.centerX, y: group.baseY + group.height * 0.5,
+        group, priority: 1, confidence: 0.98, ttl: 30
+      });
+    }
+
+    const total = group.structure.springs.length;
+    const broken = group.structure.springs.reduce((count, spring) => count + (spring.broken ? 1 : 0), 0);
+    const damageRatio = total ? broken / total : 0;
+    if (damageRatio > 0.12) {
+      rememberNPCFact(entry, {
+        key: "unstable:" + Math.round(group.centerX * 10),
+        type: "unstable",
+        detail: group.label + " tiene conexiones estructurales dañadas",
+        x: group.centerX, y: group.baseY + group.height * 0.5,
+        group, priority: 0.88, confidence: 0.82, ttl: 26
+      });
+    }
+
+    if (distance < 6.5 && group.fireLevel <= 0.015 && damageRatio < 0.12 &&
+        entry.personality === "curioso") {
+      rememberNPCFact(entry, {
+        key: "building:" + Math.round(group.centerX * 10),
+        type: "building",
+        detail: "La entrada de " + group.label.toLowerCase() + " parece accesible",
+        x: group.centerX, y: group.baseY,
+        group, priority: 0.28, confidence: 0.76, ttl: 15
+      });
+    }
+  }
+}
+
+function chooseNPCSharedFact(speaker, listener) {
+  const available = (speaker.memory || []).filter(fact =>
+    fact.age < fact.ttl && !npcHasMemory(listener, fact.key)
+  );
+  available.sort((a, b) => (b.priority * b.confidence - a.priority * a.confidence) -
+    (a.priority * a.confidence - b.priority * b.confidence));
+  return available[0] || null;
+}
+
+function npcFactMessage(speaker, listener, fact, replying = false) {
+  const name = fact.group ? fact.group.label.toLowerCase() : "esa zona";
+  const distance = Math.hypot(fact.x - listener.body.getPosition().x,
+    fact.y - listener.body.getPosition().y);
+  const direction = fact.x < listener.body.getPosition().x ? "a la izquierda" : "a la derecha";
+  const metres = Math.max(1, distance).toFixed(1);
+  if (fact.type === "fire") {
+    return replying
+      ? "Entendido. Recordaré evitar " + name + "; está aproximadamente a " + metres + " metros."
+      : "He visto humo en " + name + ", " + direction + " y a unos " + metres + " metros. Deberíamos alejarnos.";
+  }
+  if (fact.type === "unstable") {
+    return replying
+      ? "Lo tendré en cuenta. Cambiaré mi ruta y no entraré ahí."
+      : "Observé que " + name + " tiene conexiones rotas. No parece buena idea acercarse.";
+  }
+  if (fact.type === "earthquake") {
+    return replying
+      ? "Ya lo noto. Voy a buscar un sitio despejado y te aviso si veo otra cosa."
+      : "El suelo está vibrando. El movimiento viene de la zona del epicentro; busquemos un lugar seguro.";
+  }
+  if (fact.type === "building") {
+    return replying
+      ? "Podemos acercarnos juntos, pero primero comprobaré que siga siendo seguro."
+      : "La entrada de " + name + " parece accesible. Estoy pensando en explorar el interior.";
+  }
+  return replying
+    ? "Gracias por contármelo. Lo tendré presente mientras decido qué hacer."
+    : fact.detail + ". Quería compartirlo contigo.";
+}
+
+function applySharedNPCFact(listener, fact) {
+  rememberNPCFact(listener, {
+    ...fact,
+    confidence: (fact.confidence || 0.8) * 0.82,
+    heardFrom: fact.heardFrom || fact.sourceName || "otro NPC"
+  });
+  listener.needs.curiosity = clamp(listener.needs.curiosity + 0.12, 0, 1);
+
+  if (fact.type === "fire") {
+    listener.knownHazard = { x: fact.x, y: fact.y, age: 0, type: "fire", group: fact.group };
+    listener.stress = Math.max(listener.stress || 0, 0.76);
+    listener.mood = "asustado";
+    listener.safeTargetX = findSafeShelterX(listener.body.getPosition().x);
+    listener.walkDirection = listener.body.getPosition().x <= fact.x ? -1 : 1;
+    if (listener.insideBuilding) {
+      listener.aiState = "evacuating";
+      listener.thought = "Le avisaron de un incendio cercano; busca salir";
+    } else {
+      listener.aiState = "flee";
+      listener.thinkTimer = 6.5;
+      listener.thought = "Se aleja de la zona de incendio que le indicaron";
+    }
+  } else if (fact.type === "unstable") {
+    listener.avoidBuilding = fact.group || null;
+    if (listener.targetBuilding === fact.group) {
+      listener.targetBuilding = null;
+      listener.aiState = "wandering";
+    }
+    listener.thought = "Evita un edificio que le describieron como inestable";
+  } else if (fact.type === "earthquake" && fact.event && earthquakeEvent === fact.event) {
+    giveEarthquakeAlert(listener, fact.event, false);
+  } else if (fact.type === "building" && fact.group &&
+      fact.group.structure && !fact.group.structure.removed &&
+      fact.group.fireLevel <= 0.015 && listener.personality === "curioso") {
+    listener.sharedInterest = fact.group;
+    listener.thought = "Recuerda la ubicación de un edificio interesante";
+  }
+}
+
+function beginNPCConversation(speaker, listener, fact) {
+  speaker.conversationCooldown = 5.5 + Math.random() * 2.5;
+  listener.conversationCooldown = Math.max(listener.conversationCooldown || 0, 5);
+  speaker.needs.social = Math.max(0, speaker.needs.social - 0.48);
+  listener.needs.social = Math.max(0, listener.needs.social - 0.42);
+  speaker.mood = listener.mood = "atento";
+
+  if (fact) {
+    const delivered = {
+      ...fact,
+      age: 0,
+      heardFrom: speaker.name,
+      sourceName: speaker.name
+    };
+    speaker.speech = npcFactMessage(speaker, listener, fact, false);
+    speaker.speechTimer = 4.8;
+    speaker.thought = "Comparte un recuerdo sobre " + (fact.group ? fact.group.label.toLowerCase() : "lo que observó");
+    applySharedNPCFact(listener, delivered);
+    listener.speech = npcFactMessage(speaker, listener, fact, true);
+    listener.speechTimer = 4.8;
+    listener.thought = "Actualiza sus recuerdos con la información de " + speaker.name;
+    return;
+  }
+
+  const group = speaker.targetBuilding ||
+    (speaker.memory || []).filter(m => m.type === "building" && m.group && m.age < m.ttl)
+      .map(m => m.group).find(g => g && g.structure && !g.structure.removed && g.fireLevel <= 0.015);
+  if (group && speaker.personality !== "prudente" && listener.personality !== "prudente" &&
+      group !== speaker.insideBuilding && group !== listener.insideBuilding) {
+    const acceptChance = 0.38 +
+      (speaker.personality === "curioso" ? 0.2 : 0) +
+      (listener.personality === "sociable" ? 0.24 : 0) +
+      listener.needs.curiosity * 0.18;
+    speaker.speech = "Estoy pensando en explorar " + group.label.toLowerCase() +
+      ". ¿Vienes conmigo? Quiero ver cómo está por dentro.";
+    speaker.speechTimer = 4.8;
+    speaker.thought = "Invita a " + listener.name + " a explorar un lugar que recuerda";
+    if (Math.random() < acceptChance) {
+      listener.speech = "Sí, vamos juntos. Si vemos algo extraño, cambiamos de ruta.";
+      listener.thought = "Acepta el plan de " + speaker.name;
+      speaker.targetBuilding = listener.targetBuilding = group;
+      speaker.aiState = listener.aiState = "approach";
+      speaker.currentPlan = listener.currentPlan = { type: "explore", group, partner: listener };
+      speaker.thinkTimer = listener.thinkTimer = 8;
+      listener.needs.curiosity = Math.max(0, listener.needs.curiosity - 0.2);
+    } else {
+      listener.speech = "Prefiero quedarme por aquí. Después me cuentas qué encontraste.";
+      listener.thought = "Rechaza la invitación y mantiene su propio plan";
+    }
+    listener.speechTimer = 4.8;
+    return;
+  }
+
+  const direction = speaker.walkDirection < 0 ? "la zona de la izquierda" : "la zona de la derecha";
+  const nearby = buildingGroups.find(g => g && g.structure && !g.structure.removed &&
+    Math.abs(g.centerX - speaker.body.getPosition().x) < 8);
+  speaker.speech = nearby
+    ? "Estoy observando " + nearby.label.toLowerCase() + " desde aquí. ¿Has notado si hay algo interesante cerca?"
+    : "Estoy recorriendo " + direction + ". ¿Qué has podido observar por tu lado?";
+  speaker.speechTimer = 4.8;
+  speaker.thought = "Pregunta por información del entorno";
+  const listenerMemory = (listener.memory || []).filter(m => m.age < m.ttl)
+    .sort((a, b) => b.priority - a.priority)[0];
+  listener.speech = listenerMemory
+    ? "Recuerdo esto: " + listenerMemory.detail + ". Podemos usarlo para decidir por dónde ir."
+    : "No he observado nada importante todavía. Seguiré explorando y te contaré si descubro algo.";
+  listener.speechTimer = 4.8;
+  listener.thought = "Responde usando sus propios recuerdos";
+}
+
 function giveEarthquakeAlert(entry, event, announce = true) {
   if (!entry || entry.dead || entry.removed || entry.quakeEventRef === event) return;
   entry.quakeEventRef = event;
+  rememberNPCFact(entry, {
+    key: "quake:" + Math.round(event.epicenterX * 10) + ":" + event.depthKm,
+    type: "earthquake", detail: "Se detectó un terremoto",
+    x: event.epicenterX, y: 0, event, priority: 1, confidence: 1, ttl: 30
+  });
   entry.quakeBroadcastEventRef = null;
   entry.stress = Math.max(entry.stress || 0, 0.95);
   entry.mood = "asustado";
@@ -1597,6 +1853,7 @@ function updateNPCCommunications(dt) {
   for (const entry of people) {
     entry.speechTimer = Math.max(0, (entry.speechTimer || 0) - dt);
     if (entry.speechTimer <= 0) entry.speech = "";
+    entry.conversationCooldown = Math.max(0, (entry.conversationCooldown || 0) - dt);
     if (entry.quakeResponse === "safe") {
       entry.safeTimer = Math.max(0, (entry.safeTimer || 0) - dt);
       if (entry.safeTimer <= 0) {
@@ -1612,31 +1869,47 @@ function updateNPCCommunications(dt) {
       entry.stress = Math.max(0, (entry.stress || 0) - dt * 0.08);
       if (entry.stress < 0.08 && entry.mood === "asustado") entry.mood = "tranquilo";
     }
-    entry.socialTimer = (entry.socialTimer || 0) - dt;
-    if (entry.socialTimer > 0 || entry.stress > 0.35 || entry.quakeResponse === "seek" || entry.quakeResponse === "cover") continue;
+    for (const memory of entry.memory || []) memory.age += dt;
+    entry.memory = (entry.memory || []).filter(memory => memory.age < memory.ttl);
+    if (entry.knownHazard) {
+      entry.knownHazard.age += dt;
+      if (entry.knownHazard.age > 18) entry.knownHazard = null;
+    }
 
-    const position = entry.body.getPosition();
-    let partner = null;
-    let nearest = 4.8;
+    entry.needs.social = clamp((entry.needs.social || 0) + dt *
+      (entry.personality === "sociable" ? 0.018 : 0.009), 0, 1);
+    entry.needs.curiosity = clamp((entry.needs.curiosity || 0) + dt *
+      (entry.personality === "curioso" ? 0.012 : 0.004), 0, 1);
+    entry.needs.rest = clamp((entry.needs.rest || 0) + dt * 0.002, 0, 1);
+
+    entry.perceptionTimer = (entry.perceptionTimer || 0) - dt;
+    if (entry.perceptionTimer <= 0) {
+      entry.perceptionTimer = 0.65 + Math.random() * 0.35;
+      observeNPCWorld(entry);
+    }
+  }
+
+  for (const speaker of people) {
+    if (speaker.conversationCooldown > 0 || speaker.stress > 0.72 ||
+        speaker.quakeResponse === "seek" || speaker.quakeResponse === "cover") continue;
+    const position = speaker.body.getPosition();
+    let listener = null;
+    let nearest = 5.4;
     for (const other of people) {
-      if (other === entry || other.dead || other.removed || other.stress > 0.35) continue;
+      if (other === speaker || other.conversationCooldown > 1.5 ||
+          other.quakeResponse === "seek" || other.quakeResponse === "cover") continue;
       const p = other.body.getPosition();
       const distance = Math.hypot(p.x - position.x, p.y - position.y);
-      if (distance < nearest) { nearest = distance; partner = other; }
+      if (distance < nearest) { nearest = distance; listener = other; }
     }
-    entry.socialTimer = 2.5 + Math.random() * 3.5;
-    if (!partner) continue;
+    if (!listener) continue;
 
-    const greetings = ["¡Hola!", "¿Todo bien?", "¡Qué día!", "¿Vienes conmigo?"];
-    const replies = ["¡Hola!", "Sí, todo bien.", "Vamos juntos.", "De acuerdo."];
-    entry.speech = greetings[Math.floor(Math.random() * greetings.length)];
-    entry.speechTimer = 2.2;
-    entry.thought = "Conversando con otra persona";
-    partner.speech = replies[Math.floor(Math.random() * replies.length)];
-    partner.speechTimer = 2.2;
-    partner.socialTimer = Math.max(partner.socialTimer || 0, 2.8);
-    partner.thought = "Respondiendo a otra persona";
-    entry.mood = partner.mood = "sociable";
+    const fact = chooseNPCSharedFact(speaker, listener);
+    const urgentFact = fact && fact.priority >= 0.78;
+    const wantsToTalk = speaker.needs.social > 0.62 &&
+      (listener.needs.social > 0.28 || speaker.personality === "sociable");
+    if (!urgentFact && !wantsToTalk) continue;
+    beginNPCConversation(speaker, listener, fact);
   }
 }
 
@@ -1668,18 +1941,8 @@ function updateNPCs(dt) {
         giveEarthquakeAlert(entry, currentQuake, true);
       }
     }
-    if (entry.quakeEventRef && currentQuake === entry.quakeEventRef &&
-        entry.quakeBroadcastEventRef !== currentQuake) {
-      entry.quakeBroadcastEventRef = currentQuake;
-      for (const neighbor of entries) {
-        if (neighbor === entry || neighbor.kind !== "npc" || neighbor.dead || neighbor.removed ||
-            neighbor.quakeEventRef === currentQuake) continue;
-        const p = neighbor.body.getPosition();
-        if (Math.hypot(p.x - position.x, p.y - position.y) < 6.2) {
-          giveEarthquakeAlert(neighbor, currentQuake, false);
-        }
-      }
-    }
+    // Los avisos de terremoto se comparten mediante recuerdos en conversaciones,
+    // no mediante una orden global que teletransporte el conocimiento a todos.
 
     // Seguimiento de caída continuo, también en interiores.
     if (velocity.y < -0.2 || entry.airborne) {
@@ -1913,7 +2176,8 @@ function updateNPCs(dt) {
       if (activeWorld === "city") {
         let nearest = null, nearestDistance = Infinity;
         for (const candidate of buildingGroups) {
-          if (!candidate.structure || candidate.structure.removed || candidate.fireLevel > 0.015) continue;
+          if (!candidate.structure || candidate.structure.removed || candidate.fireLevel > 0.015 ||
+              candidate === entry.avoidBuilding) continue;
           const door = candidate.structure.visual.doorway;
           const distance = Math.hypot(door.x - position.x,
             door.baseY - (position.y - entry.height * 0.5));
