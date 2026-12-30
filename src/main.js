@@ -735,6 +735,53 @@ function updateNPCRelationshipDynamics(dt) {
       }
     }
 
+    // Una relación muy deteriorada puede provocar una infidelidad.
+    // Solo ocurre una vez por relación para evitar eventos repetitivos.
+    if (!relationship.affairOccurred && relationship.tension >= 0.68 &&
+        relationship.bond <= 0.3 && relationship.disagreements >= 3 &&
+        relationship.duration > 55) {
+      const affairCandidates = livingPeople.filter(candidate => {
+        if (candidate === person || candidate === partner ||
+            candidate.isChild || (candidate.ageYears || 0) < 18 ||
+            candidate.dead || candidate.removed ||
+            !candidate.gender || candidate.gender === person.gender ||
+            (candidate.griefTimer || 0) > 0) return false;
+        const p = candidate.body.getPosition();
+        return Math.hypot(p.x - a.x, p.y - a.y) < 8;
+      });
+      if (affairCandidates.length && Math.random() < 0.32) {
+        const affairPartner = affairCandidates[Math.floor(Math.random() * affairCandidates.length)];
+        relationship.affairOccurred = true;
+        relationship.affairWith = affairPartner.name;
+        const memoryDetail = "Tuvo una aventura con " + affairPartner.name +
+          " mientras seguía en una relación con " + partner.name + ".";
+        person.memory.unshift({
+          key: "affair:" + affairPartner.name + ":" + Math.floor(Date.now()),
+          type: "personal", detail: memoryDetail,
+          x: a.x, y: a.y, priority: 1, confidence: 1, age: 0, ttl: 180
+        });
+        partner.memory.unshift({
+          key: "betrayal:" + person.name + ":" + Math.floor(Date.now()),
+          type: "personal",
+          detail: person.name + " le fue infiel con " + affairPartner.name + ".",
+          x: b.x, y: b.y, priority: 1, confidence: 1, age: 0, ttl: 180
+        });
+        person.memory = person.memory.slice(0, 18);
+        partner.memory = partner.memory.slice(0, 18);
+        person.mood = "nervioso";
+        partner.mood = "triste";
+        person.moodTimer = partner.moodTimer = 16;
+        person.stress = clamp((person.stress || 0) + 0.2, 0, 1);
+        partner.stress = clamp((partner.stress || 0) + 0.34, 0, 1);
+        person.thought = "Está ocultando lo que pasó con " + affairPartner.name;
+        partner.thought = "Siente que " + person.name + " le oculta algo";
+        person.speech = "No sé si debería contar lo que pasó.";
+        partner.speech = "Algo no va bien en nuestra relación.";
+        person.speechTimer = partner.speechTimer = 4.5;
+        toast(person.name + " fue infiel con " + affairPartner.name);
+      }
+    }
+
     if ((relationship.tension >= 0.82 && relationship.disagreements >= 4 &&
         relationship.bond < 0.42) || relationship.tension >= 0.99) {
       endAdultNPCPartnership(person, partner, "desacuerdos");
