@@ -41,10 +41,12 @@ let buildingGroups = [];
 let npcJobAssignmentTimer = 0;
 let npcPartnerSearchTimer = 12;
 let npcMinorRelationshipTimer = 9;
+let npcArrivalTimer = 16;
 let citySchool = null;
 let policeStation = null;
 let schoolIsOpen = false;
 let schoolScheduleTimer = 18;
+const usedNPCNames = new Set();
 let cemeterySite = null;
 let cemeteryGraves = [];
 let pendingImpacts = [];
@@ -399,12 +401,16 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
     "Esteban", "Fabián", "Francisco", "Guillermo", "Héctor", "Ismael", "Jaime", "Luis"
   ];
   const names = gender === "femenino" ? femaleNames : maleNames;
-  const usedNames = new Set(entries.filter(item => item.kind === "npc").map(item => item.name));
+  const usedNames = new Set([
+    ...usedNPCNames,
+    ...entries.filter(item => item.kind === "npc").map(item => item.name)
+  ]);
   const availableNames = names.filter(candidate => !usedNames.has(candidate));
   const name = availableNames.length
     ? availableNames[Math.floor(Math.random() * availableNames.length)]
     : (gender === "femenino" ? "Vecina " : "Vecino ") +
-      (entries.filter(item => item.kind === "npc").length + 1);
+      (entries.filter(item => item.kind === "npc").length + usedNPCNames.size + 1);
+  usedNPCNames.add(name);
   const personality = ["sociable", "prudente", "curioso"][Math.floor(Math.random() * 3)];
   return addEntry(body, {
     kind: "npc", label: "Persona · " + name, name, gender, personality,
@@ -426,6 +432,7 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
     memory: [], beliefs: Object.create(null),
     socialTarget: null, relationship: null, relationshipCooldown: 0,
     minorPartner: null, minorRelationship: null,
+    youthRelationships: [],
     jobApplication: null,
     griefTimer: 0, grievingFor: null, goalHistory: [],
     decisionTimer: 0, lastGoal: "explorar",
@@ -1011,7 +1018,8 @@ function updateNPCRelationshipDynamics(dt) {
         relationship.bond <= 0.3 && relationship.disagreements >= 3 &&
         relationship.duration > 55) {
       const affairCandidates = livingPeople.filter(candidate => {
-        if (candidate === person || candidate === partner ||
+        if (candidate.temporaryVisitor ||
+            candidate === person || candidate === partner ||
             candidate.isChild || (candidate.ageYears || 0) < 18 ||
             candidate.dead || candidate.removed ||
             !candidate.gender || candidate.gender === person.gender ||
@@ -1072,6 +1080,7 @@ function updateNPCRelationships(dt) {
 
   const available = entries.filter(person =>
     person.kind === "npc" && !person.dead && !person.removed &&
+    !person.temporaryVisitor &&
     !person.isChild && (person.ageYears || 0) >= 18 &&
     !person.partner && !person.partnerCandidate &&
     (person.griefTimer || 0) <= 0 && (person.relationshipCooldown || 0) <= 0 &&
@@ -1166,10 +1175,12 @@ function updateNPCMinorRelationships(dt) {
     }
   }
 
+  updateNPCYouthRelationshipContinuations();
   npcMinorRelationshipTimer = Math.max(0, npcMinorRelationshipTimer - dt);
   if (npcMinorRelationshipTimer > 0) return;
   npcMinorRelationshipTimer = 18 + Math.random() * 15;
   const available = minors.filter(person =>
+    !person.temporaryVisitor &&
     !person.minorPartner && !person.partner && !person.partnerCandidate &&
     !person.affectionSession && (person.griefTimer || 0) <= 0 &&
     person.aiState !== "evacuating" && person.aiState !== "flee"
@@ -1198,6 +1209,18 @@ function updateNPCMinorRelationships(dt) {
   if (!chosen) return;
 
   const relationship = { remaining: 22 + Math.random() * 24 };
+  const youthRecord = {
+    personA: chosen.a,
+    personB: chosen.b,
+    resolved: false,
+    continuationChance: 0.02
+  };
+  chosen.a.youthRelationships = chosen.a.youthRelationships || [];
+  chosen.b.youthRelationships = chosen.b.youthRelationships || [];
+  chosen.a.youthRelationships.push(youthRecord);
+  chosen.b.youthRelationships.push(youthRecord);
+  if (chosen.a.youthRelationships.length > 8) chosen.a.youthRelationships.shift();
+  if (chosen.b.youthRelationships.length > 8) chosen.b.youthRelationships.shift();
   chosen.a.minorPartner = chosen.b;
   chosen.b.minorPartner = chosen.a;
   chosen.a.minorRelationship = chosen.b.minorRelationship = relationship;
@@ -1209,6 +1232,136 @@ function updateNPCMinorRelationships(dt) {
   chosen.b.speech = "Me gusta pasar tiempo con " + chosen.a.name + ".";
   chosen.a.speechTimer = chosen.b.speechTimer = 3.2;
   toast(chosen.a.name + " y " + chosen.b.name + " comenzaron un noviazgo");
+}
+
+function updateNPCYouthRelationshipContinuations() {
+  const records = new Set();
+  for (const person of entries) {
+    if (person.kind !== "npc" || !Array.isArray(person.youthRelationships)) continue;
+    for (const record of person.youthRelationships) records.add(record);
+  }
+
+  for (const record of records) {
+    if (!record || record.resolved) continue;
+    const a = record.personA, b = record.personB;
+    if (!a || !b || a.removed || b.removed || a.dead || b.dead) {
+      record.resolved = true;
+      continue;
+    }
+    if ((a.ageYears || 0) < 18 || (b.ageYears || 0) < 18) continue;
+
+    // Una pareja adolescente tiene solo un 2 % de posibilidad de reencontrarse
+    // y elegir una relación adulta cuando ambos ya cumplieron 18 años.
+    record.resolved = true;
+    const eligible = !a.partner && !b.partner &&
+      !a.temporaryVisitor && !b.temporaryVisitor &&
+      !a.affectionSession && !b.affectionSession &&
+      !a.dead && !b.dead && !a.removed && !b.removed &&
+      a.gender && b.gender && a.gender !== b.gender;
+    if (!eligible || Math.random() >= (record.continuationChance || 0.02)) {
+      if (a.minorPartner === b) {
+        endNPCMinorRelationship(a, b, "El noviazgo juvenil quedó como un recuerdo");
+      }
+      continue;
+    }
+
+    if (a.minorPartner === b) {
+      endNPCMinorRelationship(a, b, "Se reencontraron después de crecer");
+    }
+    if (formAdultNPCPartnership(a, b)) {
+      a.thought = "Volvió a encontrar a " + b.name;
+      b.thought = "Volvió a encontrar a " + a.name;
+      toast(a.name + " y " + b.name + " retomaron su relación al ser adultos");
+    }
+  }
+}
+
+const FOREIGN_ORIGINS = [
+  "Guatemala", "Honduras", "Nicaragua", "Costa Rica", "Panamá",
+  "México", "Colombia", "Venezuela", "Perú", "Chile", "Argentina",
+  "Brasil", "República Dominicana", "Estados Unidos", "Canadá", "España"
+];
+
+function retireTemporaryVisitor(visitor) {
+  if (!visitor || !visitor.temporaryVisitor || visitor.removed) return;
+  if (selected === visitor) {
+    selected = null;
+    showSelection(null);
+  }
+  visitor.removed = true;
+  if (world && visitor.body) world.destroyBody(visitor.body);
+  const index = entries.indexOf(visitor);
+  if (index >= 0) entries.splice(index, 1);
+  for (const person of entries) {
+    if (person.socialTarget === visitor) person.socialTarget = null;
+    if (person.partnerCandidate === visitor) {
+      person.partnerCandidate = null;
+      person.partnerMeetTimer = 0;
+    }
+  }
+  updateCount();
+  toast(visitor.name + " terminó su visita y se marchó");
+}
+
+function updateNPCArrivals(dt) {
+  if (activeWorld !== "city") return;
+  npcArrivalTimer = Math.max(0, npcArrivalTimer - dt);
+  if (npcArrivalTimer > 0) return;
+  npcArrivalTimer = 48 + Math.random() * 42;
+
+  const livingNPCs = entries.filter(person =>
+    person.kind === "npc" && !person.dead && !person.removed
+  );
+  if (livingNPCs.length >= 34) return;
+  const visitors = livingNPCs.filter(person => person.temporaryVisitor);
+  const foreignResidents = livingNPCs.filter(person => person.foreignResident);
+  const isVisitor = visitors.length < 3 &&
+    (foreignResidents.length >= 7 || Math.random() < 0.68);
+  const originCountry = FOREIGN_ORIGINS[Math.floor(Math.random() * FOREIGN_ORIGINS.length)];
+  const gender = Math.random() < 0.5 ? "femenino" : "masculino";
+  const fromLeft = Math.random() < 0.5;
+
+  if (isVisitor) {
+    const entryX = fromLeft ? -35 : 67;
+    const visitor = makeNPC(entryX, 0.86, { gender });
+    visitor.originCountry = originCountry;
+    visitor.temporaryVisitor = true;
+    visitor.arrivalType = "visitor";
+    visitor.visitorRemaining = 24 + Math.random() * 18;
+    visitor.visitorExitDirection = fromLeft ? -1 : 1;
+    visitor.walkDirection = fromLeft ? 1 : -1;
+    visitor.aiState = "wandering";
+    visitor.thinkTimer = 1.5;
+    visitor.thought = "Está de visita desde " + originCountry;
+    visitor.speech = "¡Hola! Estoy de visita por unos días.";
+    visitor.speechTimer = 4;
+    toast("Llegó " + visitor.name + " de visita desde " + originCountry);
+    return;
+  }
+
+  let home = createResidentialHome(2);
+  if (!home || !home.structure || home.structure.removed) {
+    toast("Llegó una persona extranjera, pero no hay vivienda disponible");
+    return;
+  }
+  const immigrant = makeNPC(home.x - 4.2, 0.86, { gender });
+  immigrant.originCountry = originCountry;
+  immigrant.foreignResident = true;
+  immigrant.arrivalType = "immigrant";
+  immigrant.home = home;
+  immigrant.homeLabel = home.label = "Casa de " + immigrant.name;
+  home.isHome = true;
+  home.residents = [immigrant];
+  home.familyMembers = [];
+  home.residentName = immigrant.name;
+  for (const part of home.parts || []) part.label = home.label;
+  immigrant.targetBuilding = home;
+  immigrant.currentPlan = { type: "move-in-from-abroad", group: home, partner: null };
+  immigrant.aiState = "approach";
+  immigrant.walkDirection = 1;
+  immigrant.thinkTimer = 1;
+  immigrant.thought = "Acaba de llegar desde " + originCountry;
+  toast(immigrant.name + " llegó desde " + originCountry + " para vivir en la ciudad");
 }
 
 function updateNPCSchoolSchedule(dt) {
@@ -1485,6 +1638,7 @@ function clearWorld() {
   schoolIsOpen = false;
   schoolScheduleTimer = 18;
   npcMinorRelationshipTimer = 9;
+  npcArrivalTimer = 16;
   cemeterySite = null;
   cemeteryGraves = [];
   if (particleWorld) particleWorld.clear();
@@ -2453,12 +2607,15 @@ function drawNPCNames() {
     const point = worldToScreen(position.x, position.y + 1.02);
     const genderMark = entry.gender === "femenino" ? "♀ " : "♂ ";
     const nameTag = genderMark + (entry.name || "Vecino");
-    const label = entry.job
+    const originTag = entry.originCountry
+      ? " · " + (entry.temporaryVisitor ? "Visita" : "Residente") + " · " + entry.originCountry
+      : "";
+    const label = (entry.job
       ? nameTag + " · " + entry.job
       : entry.isChild
         ? nameTag + " · " + Math.floor(entry.ageYears || 0) + " años" +
           (entry.minorPartner ? " · Noviazgo" : "")
-        : nameTag;
+        : nameTag) + originTag;
     const width = Math.min(156, Math.max(38, ctx.measureText(label).width + 12));
     ctx.fillStyle = entry.dead ? "rgba(40,48,52,0.78)" : "rgba(248,248,239,0.9)";
     ctx.strokeStyle = "rgba(35,55,66,0.65)";
@@ -3259,7 +3416,10 @@ function leaveBuilding(entry, group, flee = false) {
   entry.insideBuilding = null;
   entry.targetBuilding = null;
   entry.floorLevel = 0;
-  if (!flee && entry.job === "Policía" && group === entry.workplace) {
+  if (entry.temporaryVisitor && entry.visitorDepartureRequested) {
+    entry.aiState = "departing";
+    entry.walkDirection = entry.visitorExitDirection || 1;
+  } else if (!flee && entry.job === "Policía" && group === entry.workplace) {
     entry.aiState = "patrolling";
     entry.policePatrolTimer = 17 + Math.random() * 13;
     entry.policeTurnTimer = 3 + Math.random() * 3;
@@ -3346,6 +3506,8 @@ function assignAdultNPCJobs(dt) {
   const usedJobs = new Set(assignedAdults.map(person => person.job));
   const unemployed = entries.filter(person =>
     person.kind === "npc" && !person.dead && !person.removed &&
+    !person.temporaryVisitor &&
+    (!person.foreignResident || person.insideBuilding === person.home) &&
     !person.isChild && (person.ageYears || 0) >= 18 &&
     !person.job && !person.workplace && !person.jobApplication
   );
@@ -3439,6 +3601,7 @@ function updateNPCs(dt) {
   updateNPCRelationships(dt);
   updateNPCAffectionSessions(dt);
   updateNPCSchoolSchedule(dt);
+  updateNPCArrivals(dt);
   assignAdultNPCJobs(dt);
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
@@ -3554,6 +3717,33 @@ function updateNPCs(dt) {
     }
 
     const group = entry.insideBuilding;
+
+    // Los visitantes permanecen poco tiempo y después salen del mapa.
+    if (entry.temporaryVisitor) {
+      entry.visitorRemaining = Math.max(0, (entry.visitorRemaining || 0) - dt);
+      if (entry.visitorRemaining <= 0) entry.visitorDepartureRequested = true;
+      if (entry.visitorDepartureRequested) {
+        if (group) {
+          if (entry.aiState !== "leaving" && entry.aiState !== "evacuating") {
+            entry.exitDirection = entry.visitorExitDirection || 1;
+            entry.aiState = "leaving";
+            entry.thought = "Termina su visita y sale de la ciudad";
+          }
+        } else {
+          entry.aiState = "departing";
+        }
+        if (entry.aiState === "departing") {
+          const exitDirection = entry.visitorExitDirection || 1;
+          driveNPC(entry, exitDirection, 1.05);
+          const outside = exitDirection < 0
+            ? position.x < -78
+            : position.x > 78;
+          if (outside) retireTemporaryVisitor(entry);
+          else balanceNPC(entry);
+          continue;
+        }
+      }
+    }
 
     // Solicitud policial: el adulto acude a la comisaría y espera una respuesta.
     if (entry.jobApplication) {
