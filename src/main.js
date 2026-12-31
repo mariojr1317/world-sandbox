@@ -44,6 +44,7 @@ let npcMinorRelationshipTimer = 9;
 let npcArrivalTimer = 16;
 let citySchool = null;
 let policeStation = null;
+let fireStation = null;
 let schoolIsOpen = false;
 let schoolScheduleTimer = 18;
 const usedNPCNames = new Set();
@@ -1564,6 +1565,7 @@ function buildCity() {
 
   // Servicios públicos y comercios del barrio.
   policeStation = makeServiceBuilding(32.8, 2, 4, "police", "Comisaría");
+  fireStation = makeServiceBuilding(62.2, 2, 4, "fire", "Estación de bomberos");
   const firstShop = makeServiceBuilding(38.0, 1, 3, "shop", "Tienda");
   const secondShop = makeServiceBuilding(42.1, 1, 3, "shop", "Tienda");
   const supermarket = makeServiceBuilding(46.2, 2, 4, "supermarket", "Supermercado");
@@ -1586,6 +1588,7 @@ function buildCity() {
   makeNPCWorker(mainBuildings[0], "Recepcionista");
   makeNPCWorker(mainBuildings[1], "Técnico de mantenimiento");
   if (policeStation) makeNPCWorker(policeStation, "Policía");
+  if (fireStation) makeNPCWorker(fireStation, "Bombero");
   if (firstShop) makeNPCWorker(firstShop, "Comerciante");
   if (secondShop) makeNPCWorker(secondShop, "Comerciante");
   if (supermarket) {
@@ -1655,6 +1658,7 @@ function clearWorld() {
   entries = [];
   citySchool = null;
   policeStation = null;
+  fireStation = null;
   schoolIsOpen = false;
   schoolScheduleTimer = 18;
   npcMinorRelationshipTimer = 9;
@@ -2707,6 +2711,7 @@ function drawCityServiceSigns() {
   if (activeWorld !== "city") return;
   const labels = {
     police: "POLICÍA",
+    fire: "BOMBEROS",
     shop: "TIENDA",
     supermarket: "SUPERMERCADO",
     bank: "BANCO",
@@ -2720,13 +2725,16 @@ function drawCityServiceSigns() {
     ctx.font = "bold " + Math.max(7, Math.min(10, view.scale * 0.28)) + "px system-ui, sans-serif";
     const width = Math.max(48, ctx.measureText(label).width + 14);
     ctx.fillStyle = group.serviceType === "police"
-      ? "rgba(39,61,99,0.92)" : "rgba(245,242,229,0.94)";
+      ? "rgba(39,61,99,0.92)"
+      : group.serviceType === "fire"
+        ? "rgba(166,54,43,0.94)" : "rgba(245,242,229,0.94)";
     ctx.strokeStyle = "rgba(34,49,61,0.8)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(center.x - width * 0.5, center.y - 9, width, 18, 5);
     ctx.fill(); ctx.stroke();
-    ctx.fillStyle = group.serviceType === "police" ? "#ffffff" : "#253b4c";
+    ctx.fillStyle = group.serviceType === "police" || group.serviceType === "fire"
+      ? "#ffffff" : "#253b4c";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(label, center.x, center.y, width - 8);
@@ -2785,6 +2793,7 @@ function draw(time) {
   drawHomeDetails();
   drawCityServiceSigns();
   drawFireEffects(time);
+  drawFirefighterStreams();
   for (const entry of entries) if (entry.kind === "npc") drawEntry(entry);
   drawNPCAffectionHearts(time);
   drawNPCMinorDatingHearts(time);
@@ -3439,6 +3448,9 @@ function leaveBuilding(entry, group, flee = false) {
   if (entry.temporaryVisitor && entry.visitorDepartureRequested) {
     entry.aiState = "departing";
     entry.walkDirection = entry.visitorExitDirection || 1;
+  } else if (!flee && entry.job === "Bombero" && entry.fireResponseTarget) {
+    entry.aiState = "responding-fire";
+    entry.thought = "Sale de la estación para atender el incendio";
   } else if (!flee && entry.job === "Policía" && group === entry.workplace) {
     entry.aiState = "patrolling";
     entry.policePatrolTimer = 17 + Math.random() * 13;
@@ -3570,6 +3582,35 @@ function assignAdultNPCJobs(dt) {
       continue;
     }
 
+    const firefighterStaff = fireStation
+      ? (fireStation.employees || []).filter(worker => worker && !worker.dead && !worker.removed).length
+      : 0;
+    const pendingFirefighters = entries.filter(person =>
+      person.jobApplication && person.jobApplication.job === "Bombero"
+    ).length;
+    if (fireStation && fireStation.structure && !fireStation.structure.removed &&
+        firefighterStaff + pendingFirefighters < 3 &&
+        (person.personality === "prudente" || Math.random() < 0.18)) {
+      person.jobApplication = {
+        job: "Bombero",
+        workplace: fireStation,
+        timer: 3.5 + Math.random() * 3,
+        approved: Math.random() < 0.9
+      };
+      person.targetBuilding = fireStation;
+      person.currentPlan = { type: "apply-for-job", group: fireStation, partner: null };
+      person.thought = "Prepara su solicitud para entrar al cuerpo de bomberos";
+      person.speech = "Voy a solicitar trabajo en la estación de bomberos.";
+      person.speechTimer = 3.8;
+      if (person.insideBuilding) {
+        person.exitDirection = person.body.getPosition().x >= person.insideBuilding.centerX ? 1 : -1;
+        person.aiState = "leaving";
+      } else {
+        person.aiState = "approach";
+      }
+      continue;
+    }
+
     if (!genericWorkplaces.length) continue;
     let workplace = null, lowestLoad = Infinity;
     for (const candidate of genericWorkplaces) {
@@ -3613,6 +3654,67 @@ function assignAdultNPCJobs(dt) {
       person.thought = "Busca su puesto como " + job.toLowerCase();
     }
   }
+}
+
+// Bomberos: atienden únicamente focos de fuego en los dos primeros pisos.
+function findNPCFirefighterTarget(person) {
+  if (activeWorld !== "city" || !person || !person.body) return null;
+  const position = person.body.getPosition();
+  let best = null;
+  let bestDistance = Infinity;
+  for (const group of buildingGroups) {
+    if (!group || group === fireStation || !group.structure ||
+        group.structure.removed) continue;
+    const heightLimit = (group.floorHeight || 2.8) * 2 + 0.3;
+    for (const node of group.structure.nodes || []) {
+      if (!node || node.removed) continue;
+      const intensity = Math.max(node.surfaceFireIntensity || 0, node.fireIntensity || 0);
+      const relativeHeight = node.y - (group.baseY || 0);
+      if (intensity <= 0.12 || relativeHeight < -0.25 ||
+          relativeHeight > heightLimit) continue;
+      const distance = Math.hypot(node.x - position.x, relativeHeight - 0.8);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = { group, node, intensity, distance };
+      }
+    }
+  }
+  return best;
+}
+
+function suppressFireAtNode(targetNode, dt) {
+  if (!targetNode || targetNode.removed) return false;
+  const group = targetNode.body && buildingGroups.find(item => item.structure === targetNode.body);
+  const heightLimit = group ? (group.floorHeight || 2.8) * 2 + 0.3 : Infinity;
+  const baseY = group ? (group.baseY || 0) : -Infinity;
+  let affected = 0;
+  // Efecto de agua abstracto del juego: enfría y reduce el fuego en una zona pequeña.
+  for (const structure of softMatter ? softMatter.bodies : []) {
+    if (!structure || structure.removed) continue;
+    for (const node of structure.nodes || []) {
+      if (!node || node.removed ||
+          Math.hypot(node.x - targetNode.x, node.y - targetNode.y) > 1.35) continue;
+      if (group && structure === group.structure &&
+          (node.y - baseY > heightLimit || node.y - baseY < -0.25)) continue;
+      const oldSurface = node.surfaceFireIntensity || 0;
+      const oldFire = node.fireIntensity || 0;
+      if (oldSurface <= 0.01 && oldFire <= 0.01) continue;
+      node.surfaceFireIntensity = Math.max(0, oldSurface - dt * 0.24);
+      node.fireIntensity = Math.max(0, oldFire - dt * 0.22);
+      node.temp = Math.max(20, (node.temp || 20) - dt * 22);
+      node.wetness = clamp((node.wetness || 0) + dt * 0.22, 0, 0.92);
+      node.moisture = clamp((node.moisture || 0) + dt * 0.08, 0, 0.92);
+      if (node.fireIntensity <= 0.025) {
+        node.fireIntensity = 0;
+        node.fireSpreadTimer = Math.max(node.fireSpreadTimer || 0, 0.8);
+        if (!Number.isFinite((node.materialProps || structure.materialProps).ignition) ||
+            node.wetness >= 0.8 || node.moisture >= 0.8) node.burning = false;
+      }
+      if (node.surfaceFireIntensity <= 0.025) node.surfaceFireIntensity = 0;
+      affected++;
+    }
+  }
+  return affected > 0;
 }
 
 function updateNPCs(dt) {
@@ -3738,6 +3840,66 @@ function updateNPCs(dt) {
 
     const group = entry.insideBuilding;
 
+    if (entry.job === "Bombero") {
+      const target = findNPCFirefighterTarget(entry);
+      if (target) {
+        entry.fireResponseTarget = target.group;
+        entry.fireResponseNode = target.node;
+        entry.fireResponseTimer = 0;
+        if (group && entry.aiState !== "evacuating" && entry.aiState !== "flee" &&
+            entry.aiState !== "falling" && entry.aiState !== "leaving") {
+          entry.exitDirection = position.x >= group.centerX ? 1 : -1;
+          entry.aiState = "leaving";
+          entry.thought = "Sale para atender un incendio";
+        }
+      } else if (entry.fireResponseTarget) {
+        entry.fireResponseTarget = null;
+        entry.fireResponseNode = null;
+        if (!group && (entry.aiState === "responding-fire" || entry.aiState === "firefighting")) {
+          entry.aiState = "wandering";
+          entry.thinkTimer = 1;
+          entry.thought = "El incendio de su zona ya está controlado";
+        }
+      }
+    }
+
+    // Los bomberos se acercan al foco desde el exterior y aplican agua solo
+    // dentro del límite vertical de dos pisos.
+    if (entry.job === "Bombero" && entry.fireResponseTarget && !group &&
+        entry.aiState !== "evacuating" && entry.aiState !== "flee" &&
+        entry.aiState !== "falling" && entry.aiState !== "leaving") {
+      const targetGroup = entry.fireResponseTarget;
+      const targetNode = entry.fireResponseNode;
+      if (!targetGroup.structure || targetGroup.structure.removed || !targetNode ||
+          targetNode.removed ||
+          targetNode.y - (targetGroup.baseY || 0) > (targetGroup.floorHeight || 2.8) * 2 + 0.3 ||
+          Math.max(targetNode.surfaceFireIntensity || 0, targetNode.fireIntensity || 0) <= 0.12) {
+        entry.fireResponseTarget = null;
+        entry.fireResponseNode = null;
+        entry.aiState = "wandering";
+        entry.thinkTimer = 1;
+        continue;
+      }
+      const targetX = targetNode.x < targetGroup.centerX
+        ? targetGroup.x - 0.45 : targetGroup.x + targetGroup.width + 0.45;
+      const dx = targetX - position.x;
+      if (Math.abs(dx) > 0.58) {
+        entry.aiState = "responding-fire";
+        entry.walkDirection = Math.sign(dx);
+        entry.thought = "Se dirige al incendio";
+        driveNPC(entry, entry.walkDirection, 1.05);
+      } else {
+        entry.aiState = "firefighting";
+        entry.thought = "Apaga el fuego con la manguera";
+        const velocityNow = body.getLinearVelocity();
+        body.applyForceToCenter(V(-velocityNow.x * body.getMass() * 5,
+          -velocityNow.y * body.getMass() * 3), true);
+        suppressFireAtNode(targetNode, dt);
+      }
+      balanceNPC(entry);
+      continue;
+    }
+
     // Los visitantes permanecen poco tiempo y después salen del mapa.
     if (entry.temporaryVisitor) {
       entry.visitorRemaining = Math.max(0, (entry.visitorRemaining || 0) - dt);
@@ -3765,7 +3927,7 @@ function updateNPCs(dt) {
       }
     }
 
-    // Solicitud policial: el adulto acude a la comisaría y espera una respuesta.
+    // Solicitudes de servicios públicos: policía o bomberos acuden a su estación.
     if (entry.jobApplication) {
       const application = entry.jobApplication;
       const target = application.workplace;
@@ -3777,7 +3939,7 @@ function updateNPCs(dt) {
       } else if (group === target) {
         application.timer -= dt;
         entry.aiState = "applying";
-        entry.thought = "Espera la respuesta de su solicitud policial";
+        entry.thought = "Espera la respuesta de su solicitud para el servicio público";
         const applicationVelocity = body.getLinearVelocity();
         body.applyForceToCenter(V(-applicationVelocity.x * body.getMass() * 5,
           -applicationVelocity.y * body.getMass() * 2), true);
@@ -3787,17 +3949,17 @@ function updateNPCs(dt) {
             entry.workplace = target;
             target.employees = target.employees || [];
             if (!target.employees.includes(entry)) target.employees.push(entry);
-            entry.label = "Persona · " + entry.name + " · Policía";
+            entry.label = "Persona · " + entry.name + " · " + application.job;
             entry.workScanTimer = 8;
             entry.thinkTimer = 4;
             entry.aiState = "working";
-            entry.thought = "Fue aceptado/a en la policía";
-            toast(entry.name + " se unió a la policía");
+            entry.thought = "Fue aceptado/a como " + application.job.toLowerCase();
+            toast(entry.name + " se unió al cuerpo de " + application.job.toLowerCase() + "s");
           } else {
             entry.aiState = "inside";
-            entry.thought = "Su solicitud policial no fue aceptada esta vez";
+            entry.thought = "Su solicitud para " + application.job.toLowerCase() + " no fue aceptada esta vez";
             entry.thinkTimer = 4;
-            toast(entry.name + " no fue aceptado/a en la policía");
+            toast(entry.name + " no fue aceptado/a como " + application.job.toLowerCase());
           }
           entry.jobApplication = null;
           entry.targetBuilding = null;
@@ -4854,6 +5016,32 @@ function updateNPCFireExposure(dt) {
     } else {
       person.fireExposure = Math.max(0, (person.fireExposure || 0) - dt * 0.35);
     }
+  }
+}
+
+function drawFirefighterStreams() {
+  if (activeWorld !== "city") return;
+  for (const person of entries) {
+    if (!person || person.kind !== "npc" || person.dead || person.removed ||
+        person.job !== "Bombero" || person.aiState !== "firefighting" ||
+        !person.fireResponseNode || person.fireResponseNode.removed) continue;
+    const from = person.body.getPosition();
+    const to = person.fireResponseNode;
+    const a = worldToScreen(from.x, from.y + 0.48);
+    const b = worldToScreen(to.x, to.y);
+    const midX = (a.x + b.x) * 0.5;
+    const midY = (a.y + b.y) * 0.5 - Math.min(24, Math.abs(a.y - b.y) * 0.12);
+    ctx.save();
+    ctx.strokeStyle = "rgba(112, 205, 255, 0.82)";
+    ctx.lineWidth = Math.max(2, view.scale * 0.055);
+    ctx.lineCap = "round";
+    ctx.shadowColor = "rgba(72, 174, 255, 0.55)";
+    ctx.shadowBlur = 7;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(midX, midY, b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
   }
 }
 
