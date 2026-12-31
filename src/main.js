@@ -2095,7 +2095,8 @@ function updateInspector() {
   } else if (selected.kind === "npc") {
     const states = {
       wandering: "Explorando", approach: "Buscando entrada", inside: "Dentro del edificio",
-      working: "Trabajando", repairing: "Reparando un edificio",
+      working: "Trabajando", "responding-fire": "Acudiendo a un incendio",
+      firefighting: "Apagando un incendio", repairing: "Reparando un edificio",
       stairs: "Usando escaleras", leaving: "Saliendo", evacuating: "Evacuando",
       flee: "Alejándose del peligro", falling: "Cayendo", dead: "Sin vida",
       covering: "Protegiéndose del terremoto", "seeking-safety": "Buscando una zona abierta",
@@ -3684,12 +3685,13 @@ function findNPCFirefighterTarget(person) {
 
 function suppressFireAtNode(targetNode, dt) {
   if (!targetNode || targetNode.removed) return false;
-  const group = targetNode.body && buildingGroups.find(item => item.structure === targetNode.body);
+  const targetStructure = targetNode.body;
+  const group = targetStructure && buildingGroups.find(item => item.structure === targetStructure);
   const heightLimit = group ? (group.floorHeight || 2.8) * 2 + 0.3 : Infinity;
   const baseY = group ? (group.baseY || 0) : -Infinity;
   let affected = 0;
   // Efecto de agua abstracto del juego: enfría y reduce el fuego en una zona pequeña.
-  for (const structure of softMatter ? softMatter.bodies : []) {
+  for (const structure of targetStructure ? [targetStructure] : []) {
     if (!structure || structure.removed) continue;
     for (const node of structure.nodes || []) {
       if (!node || node.removed ||
@@ -4865,7 +4867,8 @@ function updateFireEffects(dt) {
             if (Math.random() < 0.24) {
               const candidates = node.neighbors.filter(neighbor =>
                 neighbor && !neighbor.removed && (neighbor.surfaceFireIntensity || 0) < 0.12 &&
-                (!Number.isFinite(neighbor.surfaceFuel) || neighbor.surfaceFuel > 0)
+                (!Number.isFinite(neighbor.surfaceFuel) || neighbor.surfaceFuel > 0) &&
+                (neighbor.wetness || 0) < 0.8 && (neighbor.moisture || 0) < 0.8
               );
               if (candidates.length) {
                 const next = candidates[Math.floor(Math.random() * candidates.length)];
