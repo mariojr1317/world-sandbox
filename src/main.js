@@ -1151,27 +1151,33 @@ function updateNPCMinorRelationships(dt) {
     (person.ageYears || 0) >= 13 && (person.ageYears || 0) < 18
   );
 
-  // Relaciones adolescentes breves, separadas del sistema adulto:
-  // no hay convivencia, encuentros privados ni nacimientos.
+  // La mayoría de los noviazgos juveniles son temporales.
+  // Una pequeña minoría puede durar hasta que ambos cumplan 18.
   for (const person of minors) {
     const partner = person.minorPartner;
     if (!partner || entries.indexOf(person) > entries.indexOf(partner)) continue;
+
+    const relationship = person.minorRelationship || partner.minorRelationship;
+    const lastsUntilAdulthood = !!(relationship && relationship.lastsUntilAdulthood);
+    const partnerAge = partner.ageYears || 0;
     const valid = !partner.dead && !partner.removed &&
-      (partner.ageYears || 0) >= 13 && (partner.ageYears || 0) < 18 &&
-      Math.abs((person.ageYears || 0) - (partner.ageYears || 0)) <= 2.5;
-    if (!valid) {
+      partnerAge >= 13 && (partnerAge < 18 || lastsUntilAdulthood) &&
+      Math.abs((person.ageYears || 0) - partnerAge) <= 2.5;
+
+    if (!valid || !relationship) {
       endNPCMinorRelationship(person, partner, "El noviazgo terminó");
       continue;
     }
-    const relationship = person.minorRelationship || partner.minorRelationship;
-    if (!relationship) {
-      endNPCMinorRelationship(person, partner);
-      continue;
-    }
+
     person.minorRelationship = partner.minorRelationship = relationship;
-    relationship.remaining = Math.max(0, (relationship.remaining || 0) - dt);
-    if (relationship.remaining <= 0) {
-      endNPCMinorRelationship(person, partner, "Decidieron terminar su noviazgo");
+    if (lastsUntilAdulthood) {
+      // La pareja sigue junta mientras esperan a que ambos sean adultos.
+      relationship.remaining = Infinity;
+    } else {
+      relationship.remaining = Math.max(0, (relationship.remaining || 0) - dt);
+      if (relationship.remaining <= 0) {
+        endNPCMinorRelationship(person, partner, "Decidieron terminar su noviazgo");
+      }
     }
   }
 
@@ -1208,12 +1214,16 @@ function updateNPCMinorRelationships(dt) {
   const chosen = candidates[0];
   if (!chosen) return;
 
-  const relationship = { remaining: 22 + Math.random() * 24 };
+  const lastsUntilAdulthood = Math.random() < 0.02;
+  const relationship = {
+    remaining: lastsUntilAdulthood ? Infinity : 22 + Math.random() * 24,
+    lastsUntilAdulthood
+  };
   const youthRecord = {
     personA: chosen.a,
     personB: chosen.b,
     resolved: false,
-    continuationChance: 0.02
+    lastsUntilAdulthood
   };
   chosen.a.youthRelationships = chosen.a.youthRelationships || [];
   chosen.b.youthRelationships = chosen.b.youthRelationships || [];
@@ -1225,7 +1235,7 @@ function updateNPCMinorRelationships(dt) {
   chosen.b.minorPartner = chosen.a;
   chosen.a.minorRelationship = chosen.b.minorRelationship = relationship;
   chosen.a.mood = chosen.b.mood = "feliz";
-  chosen.a.moodTimer = chosen.b.moodTimer = relationship.remaining;
+  chosen.a.moodTimer = chosen.b.moodTimer = lastsUntilAdulthood ? 12 : relationship.remaining;
   chosen.a.thought = "Está saliendo con " + chosen.b.name;
   chosen.b.thought = "Está saliendo con " + chosen.a.name;
   chosen.a.speech = "Me gusta pasar tiempo con " + chosen.b.name + ".";
@@ -1248,30 +1258,30 @@ function updateNPCYouthRelationshipContinuations() {
       record.resolved = true;
       continue;
     }
+
+    // Solo las parejas marcadas como duraderas pueden llegar a la adultez juntas.
+    if (!record.lastsUntilAdulthood) {
+      if (a.minorPartner !== b || b.minorPartner !== a) record.resolved = true;
+      continue;
+    }
+    if (a.minorPartner !== b || b.minorPartner !== a) {
+      record.resolved = true;
+      continue;
+    }
     if ((a.ageYears || 0) < 18 || (b.ageYears || 0) < 18) continue;
 
-    // Una pareja adolescente tiene solo un 2 % de posibilidad de reencontrarse
-    // y elegir una relación adulta cuando ambos ya cumplieron 18 años.
     record.resolved = true;
     const eligible = !a.partner && !b.partner &&
       !a.temporaryVisitor && !b.temporaryVisitor &&
       !a.affectionSession && !b.affectionSession &&
-      !a.dead && !b.dead && !a.removed && !b.removed &&
+      !a.isChild && !b.isChild &&
       a.gender && b.gender && a.gender !== b.gender;
-    if (!eligible || Math.random() >= (record.continuationChance || 0.02)) {
-      if (a.minorPartner === b) {
-        endNPCMinorRelationship(a, b, "El noviazgo juvenil quedó como un recuerdo");
-      }
-      continue;
-    }
 
-    if (a.minorPartner === b) {
-      endNPCMinorRelationship(a, b, "Se reencontraron después de crecer");
-    }
-    if (formAdultNPCPartnership(a, b)) {
-      a.thought = "Volvió a encontrar a " + b.name;
-      b.thought = "Volvió a encontrar a " + a.name;
-      toast(a.name + " y " + b.name + " retomaron su relación al ser adultos");
+    endNPCMinorRelationship(a, b, "Su noviazgo juvenil continuó hasta la adultez");
+    if (eligible && formAdultNPCPartnership(a, b)) {
+      a.thought = "Su relación continuó desde la adolescencia con " + b.name;
+      b.thought = "Su relación continuó desde la adolescencia con " + a.name;
+      toast(a.name + " y " + b.name + " convirtieron su noviazgo en una relación adulta");
     }
   }
 }
