@@ -401,16 +401,20 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
     "Esteban", "Fabián", "Francisco", "Guillermo", "Héctor", "Ismael", "Jaime", "Luis"
   ];
   const names = gender === "femenino" ? femaleNames : maleNames;
-  const usedNames = new Set([
-    ...usedNPCNames,
-    ...entries.filter(item => item.kind === "npc").map(item => item.name)
-  ]);
+  // Los nombres se reservan por familia, no para toda la ciudad.
+  // Así, dos familias distintas pueden tener personas con el mismo nombre,
+  // pero los miembros de un mismo hogar evitan repetirlo.
+  const familyMembers = options.familyHome
+    ? [...(options.familyHome.familyMembers || []), ...(options.familyHome.residents || [])]
+    : [];
+  const usedNames = new Set(familyMembers
+    .filter(member => member && member.kind === "npc")
+    .map(member => member.name));
   const availableNames = names.filter(candidate => !usedNames.has(candidate));
   const name = availableNames.length
     ? availableNames[Math.floor(Math.random() * availableNames.length)]
     : (gender === "femenino" ? "Vecina " : "Vecino ") +
-      (entries.filter(item => item.kind === "npc").length + usedNPCNames.size + 1);
-  usedNPCNames.add(name);
+      (familyMembers.length + 1);
   const personality = ["sociable", "prudente", "curioso"][Math.floor(Math.random() * 3)];
   return addEntry(body, {
     kind: "npc", label: "Persona · " + name, name, gender, personality,
@@ -449,6 +453,12 @@ function assignNPCToHome(npc, home) {
   if (!npc || !home || !home.structure || !home.structure.visual) return false;
   const doorway = home.structure.visual.doorway;
   home.isHome = true;
+  // Registrar al residente para que los siguientes miembros de esta familia
+  // puedan reutilizar nombres de otras familias, pero no duplicarlos aquí.
+  home.familyMembers = home.familyMembers || [];
+  if (!home.familyMembers.includes(npc)) home.familyMembers.push(npc);
+  home.residents = home.residents || [];
+  if (!home.residents.includes(npc)) home.residents.push(npc);
   home.residentName = npc.name;
   home.label = "Casa de " + npc.name;
   for (const part of home.parts || []) part.label = home.label;
@@ -750,7 +760,7 @@ function completeNPCAffectionSession(session) {
     const doorway = home.structure.visual.doorway;
     const inward = Math.sign(home.centerX - doorway.x) || 1;
     const child = makeNPC(doorway.x + inward * 0.62, 0.86 * 0.62,
-      { scale: 0.62, isChild: true });
+      { scale: 0.62, isChild: true, familyHome: home });
     child.familyHome = home;
     child.familyParents = [personA, personB];
     child.home = home;
