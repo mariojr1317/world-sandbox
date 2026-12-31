@@ -1445,6 +1445,12 @@ function addRandomCityBuildings(count = 8) {
     const width = (columns + 1) * 0.76;
     const cemeteryRight = cemeterySite ? cemeterySite.left + cemeterySite.initialWidth : -Infinity;
     if (cemeterySite && x < cemeteryRight + 1.0 && x + width + 1.0 > cemeterySite.left) continue;
+    const overlapsService = buildingGroups.some(group =>
+      group && group.serviceType && group.structure && !group.structure.removed &&
+      x < group.x + group.width + 1.0 &&
+      x + width + 1.0 > group.x
+    );
+    if (overlapsService) continue;
     const group = makeBuilding(x, floors, columns);
     if (group && group.structure) created++;
   }
