@@ -4671,6 +4671,9 @@ function updateFireEffects(dt) {
   // Incendios ambientales: procesa todas las mallas, incluidos barcos de madera,
   // no solo los edificios. La propagación de materiales se calcula en soft-matter.js.
   const structures = softMatter ? softMatter.bodies : [];
+  // Fuentes de llama usadas solo para calcular la columna visual de aire caliente.
+  // No generan calor adicional ni nuevas igniciones.
+  const fireSources = [];
   for (const structure of structures) {
     if (!structure || structure.removed) continue;
     let active = 0;
@@ -4715,14 +4718,17 @@ function updateFireEffects(dt) {
       const intensity = Math.max(node.fireIntensity || 0, surfaceIntensity);
       if (intensity <= 0.03) continue;
       active++;
+      if (fireSources.length < 720) {
+        fireSources.push({ x: node.x, y: node.y, intensity });
+      }
       node.fireSmokeTimer -= dt;
       if (node.fireSmokeTimer <= 0 && fireSmokeParticles.length < 480) {
         const air = atmosphere ? atmosphere.windAt(node.x, node.y) : { x: 0, y: 0 };
         fireSmokeParticles.push({
           x: node.x + (Math.random() - 0.5) * 0.16,
           y: node.y + 0.12,
-          vx: air.x * 0.045 + (Math.random() - 0.5) * 0.18,
-          vy: 0.45 + Math.random() * 0.55,
+          vx: air.x * 0.035 + (Math.random() - 0.5) * 0.12,
+          vy: 0.28 + intensity * 0.38 + Math.random() * 0.18,
           radius: 0.14 + Math.random() * 0.16,
           age: 0, life: 4.5 + Math.random() * 2.6
         });
@@ -4757,22 +4763,48 @@ function updateFireEffects(dt) {
     if (!group.structure || group.structure.removed) group.fireLevel = 0;
   }
 
+  // Aproximación de convección: los gases calientes ascienden y arrastran el
+  // humo; la columna se ensancha al alejarse de las llamas.
+  const sampleFireUpdraft = (x, y) => {
+    let lift = 0;
+    for (const source of fireSources) {
+      const dy = y - source.y;
+      if (dy < -0.35 || dy > 8) continue;
+      const spread = 0.58 + Math.max(0, dy) * 0.16;
+      const dx = x - source.x;
+      const horizontal = Math.exp(-(dx * dx) / (2 * spread * spread));
+      const vertical = Math.exp(-Math.max(0, dy) * 0.15);
+      lift += source.intensity * horizontal * vertical;
+      if (lift >= 2.2) return 2.2;
+    }
+    return clamp(lift, 0, 2.2);
+  };
+
   for (const smoke of fireSmokeParticles) {
     smoke.age += dt;
     const air = atmosphere ? atmosphere.windAt(smoke.x, smoke.y) : { x: 0, y: 0 };
-    smoke.vx += (air.x * 0.025 - smoke.vx * 0.18) * dt;
-    smoke.vy += 0.12 * dt;
+    const updraft = sampleFireUpdraft(smoke.x, smoke.y);
+    // Arrastre del aire + pequeñas oscilaciones turbulentas, sin trayectorias rígidas.
+    const turbulence = Math.sin(smoke.age * 2.7 + smoke.x * 1.9) *
+      (0.035 + updraft * 0.035);
+    smoke.vx += (air.x * 0.045 - smoke.vx * 0.32 + turbulence) * dt;
+    smoke.vx = clamp(smoke.vx, -3.4, 3.4);
+    // La flotabilidad mantiene el humo ascendiendo; el arrastre limita su velocidad.
+    smoke.vy += (0.15 + updraft * 0.58 - smoke.vy * 0.34) * dt;
+    smoke.vy = clamp(smoke.vy, 0.1, 2.2);
     smoke.x += smoke.vx * dt;
     smoke.y += smoke.vy * dt;
-    smoke.radius += dt * 0.09;
+    smoke.radius += dt * (0.06 + Math.min(0.08, updraft * 0.035));
   }
   fireSmokeParticles = fireSmokeParticles.filter(smoke => smoke.age < smoke.life);
 
   for (const ember of fireEmberParticles) {
     ember.age += dt;
     const air = atmosphere ? atmosphere.windAt(ember.x, ember.y) : { x: 0, y: 0 };
-    ember.vx += (air.x * 0.045 - ember.vx * 0.10) * dt;
-    ember.vy -= 0.16 * dt;
+    const updraft = sampleFireUpdraft(ember.x, ember.y);
+    ember.vx += (air.x * 0.035 - ember.vx * 0.16) * dt;
+    // La gravedad sigue actuando; la corriente caliente solo modera la caída.
+    ember.vy += (updraft * 0.12 - 0.22) * dt;
     ember.x += ember.vx * dt;
     ember.y += ember.vy * dt;
   }
@@ -4867,6 +4899,8 @@ function drawFireEffects(time) {
 
       const alpha = clamp(intensity, 0, 1);
       const phase = time * 0.012 + (node.row || 0) * 1.71 + (node.col || 0) * 2.37;
+      const air = atmosphere ? atmosphere.windAt(node.x, node.y) : { x: 0, y: 0 };
+      const windLean = clamp(air.x / 18, -0.9, 0.9);
       const flicker = 0.78 + Math.sin(phase) * 0.13 + Math.sin(phase * 1.83 + 0.7) * 0.09;
       const height = Math.max(18, view.scale * (1.65 + intensity * 2.75) * flicker);
       const width = Math.max(12, height * (0.46 + 0.10 * Math.sin(phase * 1.2)));
@@ -4893,7 +4927,9 @@ function drawFireEffects(time) {
       outer.addColorStop(1, "rgba(186, 48, 20, 0.08)");
 
       // Silueta exterior irregular, con punta que cambia de posición en cada fotograma.
-      const lean = Math.sin(phase * 0.76) * width * 0.20;
+      // La llama se inclina con el viento, pero su base permanece en el combustible.
+      const lean = Math.sin(phase * 0.76) * width * 0.20 +
+        windLean * width * 0.62;
       ctx.fillStyle = outer;
       ctx.beginPath();
       ctx.moveTo(-width * 0.48, height * 0.20);
@@ -4921,7 +4957,8 @@ function drawFireEffects(time) {
       // Dos lenguas laterales amplían la silueta y rompen el aspecto de pequeñas velas.
       for (let tongue = 0; tongue < 2; tongue++) {
         const side = tongue === 0 ? -1 : 1;
-        const tongueX = side * width * (0.42 + 0.05 * Math.sin(phase + tongue));
+        const tongueX = side * width * (0.42 + 0.05 * Math.sin(phase + tongue)) +
+          windLean * width * 0.24;
         const tongueHeight = height * (0.58 + 0.12 * Math.sin(phase * 1.4 + tongue * 2));
         const tongueWidth = width * (0.48 + 0.08 * Math.cos(phase + tongue));
         const tongueGradient = ctx.createLinearGradient(tongueX, height * 0.12, tongueX, -tongueHeight);
