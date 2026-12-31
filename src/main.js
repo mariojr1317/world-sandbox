@@ -359,8 +359,29 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
   const gender = options.gender === "masculino" || options.gender === "femenino"
     ? options.gender
     : (Math.random() < 0.5 ? "masculino" : "femenino");
-  const femaleNames = ["Lucía", "Nora", "Valeria", "Sofía", "Camila", "Mía", "Elena", "Ana"];
-  const maleNames = ["Mateo", "Daniel", "Leo", "Samuel", "Tomás", "Andrés", "Diego", "Gabriel"];
+  // Banco persistente de nombres para los NPC: 64 femeninos y 64 masculinos.
+  // Los nombres utilizados permanecen reservados incluso si su NPC fallece,
+  // y el generador añade un número si algún día se agota una lista.
+  const femaleNames = [
+    "Lucía", "Nora", "Valeria", "Sofía", "Camila", "Mía", "Elena", "Ana",
+    "Isabella", "Daniela", "Victoria", "Mariana", "Paula", "Julia", "Emma", "Olivia",
+    "Carolina", "Renata", "Andrea", "Claudia", "Adriana", "Regina", "Alma", "Clara",
+    "Antonella", "Jimena", "Alexa", "Manuela", "Laura", "Gabriela", "Fernanda", "Natalia",
+    "Sara", "Abril", "Aitana", "Alicia", "Amanda", "Ariadna", "Beatriz", "Bianca",
+    "Brenda", "Celeste", "Cristina", "Diana", "Elisa", "Emilia", "Estrella", "Fabiola",
+    "Gloria", "Irene", "Julieta", "Karla", "Lorena", "Luisa", "Marcela", "Miranda",
+    "Noelia", "Patricia", "Raquel", "Rebeca", "Rocío", "Teresa", "Verónica", "Ximena"
+  ];
+  const maleNames = [
+    "Mateo", "Daniel", "Leo", "Samuel", "Tomás", "Andrés", "Diego", "Gabriel",
+    "Santiago", "Sebastián", "Nicolás", "Alejandro", "Emiliano", "Lucas", "Martín", "David",
+    "Thiago", "Adrián", "Pablo", "Marcos", "Bruno", "Joaquín", "Gael", "Ian",
+    "Benjamín", "Felipe", "Fernando", "Hugo", "Iván", "Javier", "José", "Juan",
+    "Julián", "Lautaro", "Lorenzo", "Manuel", "Miguel", "Óscar", "Rafael", "Ricardo",
+    "Rodrigo", "Rubén", "Salvador", "Simón", "Valentín", "Vicente", "Xavier", "Aarón",
+    "Abel", "Alberto", "Ángel", "Antonio", "Arturo", "César", "Damián", "Eduardo",
+    "Esteban", "Fabián", "Francisco", "Guillermo", "Héctor", "Ismael", "Jaime", "Luis"
+  ];
   const names = gender === "femenino" ? femaleNames : maleNames;
   const usedNames = new Set(entries.filter(item => item.kind === "npc").map(item => item.name));
   const availableNames = names.filter(candidate => !usedNames.has(candidate));
