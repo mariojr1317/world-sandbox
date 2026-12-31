@@ -441,9 +441,16 @@ function makeNPCFamily(parentA, parentB, home) {
   home.familyParents = [parentA, parentB];
   home.familyMembers = [parentA, parentB];
   home.residents = [parentA, parentB];
-  home.familyBirthTimer = 75;
+  home.familyBirthTimer = Infinity;
+  home.familyNextAttempt = 16 + Math.random() * 12;
   home.familyLimit = 4;
+  home.familyMode = "couple";
   home.isHome = true;
+  const initialRelationship = {
+    bond: 0.78, tension: 0.02, disagreements: 0,
+    duration: 0, conflictTimer: 36 + Math.random() * 16
+  };
+  parentA.relationship = parentB.relationship = initialRelationship;
   home.residentName = parentA.name + " y " + parentB.name;
   home.label = "Casa de " + home.residentName;
   for (const part of home.parts || []) part.label = home.label;
@@ -564,7 +571,9 @@ function formAdultNPCPartnership(personA, personB) {
   home.familyParents = [personA, personB];
   home.familyMembers = [personA, personB, ...existingChildren];
   home.familyLimit = 4;
-  home.familyBirthTimer = 75;
+  home.familyMode = "couple";
+  home.familyBirthTimer = Infinity;
+  home.familyNextAttempt = 18 + Math.random() * 18;
   home.residentName = personA.name + " y " + personB.name;
   home.label = "Casa de " + home.residentName;
   for (const part of home.parts || []) part.label = home.label;
@@ -594,6 +603,209 @@ function formAdultNPCPartnership(personA, personB) {
   }
   toast(personA.name + " y " + personB.name + " se mudan juntos");
   return true;
+}
+
+function beginNPCAffectionSession(personA, personB, kind = "family", homeOverride = null) {
+  if (!personA || !personB || personA === personB ||
+      personA.dead || personB.dead || personA.removed || personB.removed ||
+      personA.isChild || personB.isChild ||
+      (personA.ageYears || 0) < 18 || (personB.ageYears || 0) < 18 ||
+      !personA.gender || !personB.gender || personA.gender === personB.gender ||
+      personA.affectionSession || personB.affectionSession ||
+      personA.aiState === "evacuating" || personB.aiState === "evacuating" ||
+      personA.aiState === "flee" || personB.aiState === "flee") return false;
+
+  let home = homeOverride;
+  if (kind === "family") {
+    if (personA.partner !== personB || personB.partner !== personA) return false;
+    if (!home || !home.structure || home.structure.removed ||
+        home.fireLevel > 0.015) return false;
+  } else {
+    // Para una aventura se elige otra vivienda vacía, evitando que el encuentro
+    // tenga que ocurrir en la casa que comparten con sus parejas habituales.
+    const midpoint = (personA.body.getPosition().x + personB.body.getPosition().x) * 0.5;
+    const availableHomes = buildingGroups.filter(candidate =>
+      candidate && candidate !== personA.home && candidate !== personB.home &&
+      candidate.isHome && candidate.structure && !candidate.structure.removed &&
+      candidate.fireLevel <= 0.015 &&
+      !(candidate.residents || []).some(resident =>
+        resident && !resident.dead && !resident.removed
+      ) &&
+      !candidate.familyParents
+    );
+    availableHomes.sort((a, b) =>
+      Math.abs(a.centerX - midpoint) - Math.abs(b.centerX - midpoint));
+    home = availableHomes[0] || createResidentialHome(2);
+    if (!home || !home.structure || home.structure.removed) return false;
+    home.privateMeetingForAffair = true;
+  }
+
+  if (!home || !home.structure || home.structure.removed ||
+      !home.structure.visual || !home.structure.visual.doorway) return false;
+
+  const session = {
+    active: true,
+    kind,
+    home,
+    personA,
+    personB,
+    duration: 12 + Math.random() * 5,
+    stillTimer: 0,
+    heartTime: 0
+  };
+  personA.affectionSession = personB.affectionSession = session;
+
+  for (const person of [personA, personB]) {
+    person.targetBuilding = home;
+    person.currentPlan = { type: "private-meeting", group: home, partner: null };
+    person.thinkTimer = 1.2;
+    if (person.insideBuilding && person.insideBuilding !== home) {
+      person.exitDirection = person.body.getPosition().x >= person.insideBuilding.centerX ? 1 : -1;
+      person.aiState = "leaving";
+    } else if (!person.insideBuilding) {
+      person.aiState = "approach";
+    } else {
+      person.aiState = "bonding";
+    }
+  }
+  return true;
+}
+
+function cancelNPCAffectionSession(session, message = "El encuentro se canceló") {
+  if (!session || !session.active) return;
+  session.active = false;
+  for (const person of [session.personA, session.personB]) {
+    if (!person || person.affectionSession !== session) continue;
+    person.affectionSession = null;
+    person.targetBuilding = null;
+    person.currentPlan = null;
+    if (!person.dead && !person.removed) {
+      person.aiState = person.insideBuilding ? "inside" : "wandering";
+      person.thinkTimer = 2;
+      person.thought = message;
+    }
+  }
+}
+
+function completeNPCAffectionSession(session) {
+  if (!session || !session.active) return false;
+  const { personA, personB, home } = session;
+  if (!home || !home.structure || home.structure.removed ||
+      !home.structure.visual || !home.structure.visual.doorway) {
+    cancelNPCAffectionSession(session, "El lugar ya no está disponible");
+    return false;
+  }
+
+  const livingMembers = (home.familyMembers || []).filter(member =>
+    member && !member.dead && !member.removed
+  );
+  const limit = session.kind === "affair" ? 3 : (home.familyLimit || 4);
+  if (livingMembers.length < limit) {
+    const doorway = home.structure.visual.doorway;
+    const inward = Math.sign(home.centerX - doorway.x) || 1;
+    const child = makeNPC(doorway.x + inward * 0.62, 0.86 * 0.62,
+      { scale: 0.62, isChild: true });
+    child.familyHome = home;
+    child.familyParents = [personA, personB];
+    child.home = home;
+    child.homeLabel = home.label;
+    child.insideBuilding = home;
+    child.floorLevel = 0;
+    child.aiState = "inside";
+    child.thought = "Está con su familia";
+    child.thinkTimer = 4;
+    child.label = "Persona · " + child.name + " · Hijo/a";
+    child.body.setLinearVelocity(V(0, 0));
+
+    if (session.kind === "affair") {
+      home.isHome = true;
+      home.familyMode = "affair";
+      home.familyParents = [personA, personB];
+      home.familyMembers = [personA, personB, child];
+      home.familyLimit = 3;
+      home.familyNextAttempt = Infinity;
+      home.familyBirthTimer = Infinity;
+      home.residentName = "Familia de " + personA.name + " y " + personB.name;
+      home.label = "Hogar de " + child.name;
+      home.residents = [child];
+      for (const part of home.parts || []) part.label = home.label;
+    } else {
+      home.familyMembers = home.familyMembers || [personA, personB];
+      if (!home.familyMembers.includes(personA)) home.familyMembers.push(personA);
+      if (!home.familyMembers.includes(personB)) home.familyMembers.push(personB);
+      home.familyMembers.push(child);
+      home.familyNextAttempt = 82 + Math.random() * 36;
+      home.familyBirthTimer = Infinity;
+    }
+    child.familyHome = home;
+    toast(session.kind === "affair"
+      ? "Nació un hijo de la aventura de " + personA.name + " y " + personB.name
+      : "Nació un hijo de " + personA.name + " y " + personB.name);
+  } else {
+    toast("La familia ya alcanzó el límite de miembros");
+  }
+
+  session.active = false;
+  for (const person of [personA, personB]) {
+    if (person.affectionSession === session) person.affectionSession = null;
+    person.targetBuilding = null;
+    person.currentPlan = null;
+    if (!person.dead && !person.removed) {
+      person.aiState = person.insideBuilding ? "inside" : "wandering";
+      person.thinkTimer = 2.5;
+      person.needs.rest = clamp((person.needs.rest || 0) + 0.12, 0, 1);
+      person.thought = "Termina un momento tranquilo y continúa su día";
+    }
+  }
+  return true;
+}
+
+function updateNPCAffectionSessions(dt) {
+  const sessions = new Set();
+  for (const person of entries) {
+    if (person.kind === "npc" && person.affectionSession) {
+      sessions.add(person.affectionSession);
+    }
+  }
+  for (const session of sessions) {
+    if (!session.active) continue;
+    const { personA, personB, home } = session;
+    const invalidPerson = !personA || !personB || personA.dead || personB.dead ||
+      personA.removed || personB.removed ||
+      (personA.ageYears || 0) < 18 || (personB.ageYears || 0) < 18;
+    const relationshipEnded = session.kind === "family" &&
+      (personA.partner !== personB || personB.partner !== personA);
+    if (invalidPerson || relationshipEnded || !home || !home.structure ||
+        home.structure.removed || home.fireLevel > 0.015) {
+      cancelNPCAffectionSession(session, "El encuentro se interrumpió");
+      continue;
+    }
+
+    session.heartTime += dt;
+    const bothInside = personA.insideBuilding === home && personB.insideBuilding === home;
+    if (!bothInside) {
+      session.stillTimer = 0;
+      continue;
+    }
+
+    const targetAX = clamp(home.centerX - 0.43, home.x + 0.58, home.x + home.width - 0.58);
+    const targetBX = clamp(home.centerX + 0.43, home.x + 0.58, home.x + home.width - 0.58);
+    const posA = personA.body.getPosition();
+    const posB = personB.body.getPosition();
+    const velA = personA.body.getLinearVelocity();
+    const velB = personB.body.getLinearVelocity();
+    const settled = Math.abs(posA.x - targetAX) < 0.28 &&
+      Math.abs(posB.x - targetBX) < 0.28 &&
+      Math.hypot(velA.x, velA.y) < 0.72 &&
+      Math.hypot(velB.x, velB.y) < 0.72 &&
+      home.fireLevel <= 0.015;
+    if (settled) session.stillTimer += dt;
+    else session.stillTimer = Math.max(0, session.stillTimer - dt * 1.5);
+
+    if (session.stillTimer >= session.duration) {
+      completeNPCAffectionSession(session);
+    }
+  }
 }
 
 function beginNPCGrief(survivor, deceased) {
@@ -764,7 +976,7 @@ function updateNPCRelationshipDynamics(dt) {
             candidate.isChild || (candidate.ageYears || 0) < 18 ||
             candidate.dead || candidate.removed ||
             !candidate.gender || candidate.gender === person.gender ||
-            (candidate.griefTimer || 0) > 0) return false;
+            (candidate.griefTimer || 0) > 0 || candidate.affectionSession) return false;
         const p = candidate.body.getPosition();
         return Math.hypot(p.x - a.x, p.y - a.y) < 8;
       });
@@ -797,7 +1009,10 @@ function updateNPCRelationshipDynamics(dt) {
         person.speech = "No sé si debería contar lo que pasó.";
         partner.speech = "Algo no va bien en nuestra relación.";
         person.speechTimer = partner.speechTimer = 4.5;
-        toast(person.name + " fue infiel con " + affairPartner.name);
+        const meetingStarted = beginNPCAffectionSession(person, affairPartner, "affair");
+        toast(meetingStarted
+          ? person.name + " se escapa para ver a " + affairPartner.name
+          : person.name + " fue infiel con " + affairPartner.name);
       }
     }
 
@@ -878,41 +1093,42 @@ function updateNPCFamilies(dt) {
       }
     }
 
+    // Los hijos de una aventura se registran en su propio hogar, pero no
+    // convierten a sus progenitores en una nueva pareja oficial.
+    if (home.familyMode === "affair") continue;
     const parents = home.familyParents;
     if (!Array.isArray(parents) || parents.length !== 2 ||
         !home.structure || home.structure.removed || home.fireLevel > 0.015) continue;
-    if (parents.some(parent => !parent || parent.dead || parent.removed)) continue;
+    const [parentA, parentB] = parents;
+    if (!parentA || !parentB || parentA.dead || parentB.dead ||
+        parentA.removed || parentB.removed ||
+        parentA.partner !== parentB || parentB.partner !== parentA ||
+        parentA.isChild || parentB.isChild ||
+        (parentA.ageYears || 0) < 18 || (parentB.ageYears || 0) < 18) continue;
 
     const livingMembers = (home.familyMembers || []).filter(member =>
       member && !member.dead && !member.removed
     );
     if (livingMembers.length >= (home.familyLimit || 4)) {
-      home.familyBirthTimer = Infinity;
+      home.familyNextAttempt = Infinity;
       continue;
     }
-    home.familyBirthTimer = Math.max(0, (home.familyBirthTimer || 0) - dt);
-    if (home.familyBirthTimer > 0) continue;
+    if (!Number.isFinite(home.familyNextAttempt)) {
+      home.familyNextAttempt = 18 + Math.random() * 18;
+    }
+    if (parentA.affectionSession || parentB.affectionSession) continue;
+    home.familyNextAttempt = Math.max(0, home.familyNextAttempt - dt);
+    if (home.familyNextAttempt > 0) continue;
 
-    const doorway = home.structure.visual && home.structure.visual.doorway;
-    if (!doorway) continue;
-    const childInward = Math.sign(home.centerX - doorway.x) ||
-      (home.familyMembers.length % 2 === 0 ? 1 : -1);
-    const child = makeNPC(doorway.x + childInward * 0.62, 0.86 * 0.62,
-      { scale: 0.62, isChild: true });
-    child.familyHome = home;
-    child.familyParents = parents;
-    child.home = home;
-    child.homeLabel = home.label;
-    child.insideBuilding = home;
-    child.floorLevel = 0;
-    child.aiState = "inside";
-    child.thought = "Está con su familia";
-    child.thinkTimer = 4;
-    child.label = "Persona · " + child.name + " · Hijo/a";
-    child.body.setLinearVelocity(V(0, 0));
-    home.familyMembers.push(child);
-    home.familyBirthTimer = 120 + Math.random() * 60;
-    toast("Un nuevo miembro se unió a la familia de " + home.residentName);
+    const relationship = parentA.relationship || parentB.relationship;
+    const relationshipIsStable = !relationship ||
+      ((relationship.bond || 0) >= 0.42 && (relationship.tension || 0) < 0.62);
+    if (relationshipIsStable &&
+        beginNPCAffectionSession(parentA, parentB, "family", home)) {
+      home.familyNextAttempt = 82 + Math.random() * 36;
+    } else {
+      home.familyNextAttempt = 12 + Math.random() * 10;
+    }
   }
 }
 
@@ -2080,6 +2296,38 @@ function drawNPCNames() {
   ctx.restore();
 }
 
+function drawNPCAffectionHearts(time) {
+  const sessions = new Set();
+  for (const person of entries) {
+    if (person.kind === "npc" && person.affectionSession) {
+      sessions.add(person.affectionSession);
+    }
+  }
+  for (const session of sessions) {
+    if (!session.active || !session.personA || !session.personB ||
+        session.personA.insideBuilding !== session.home ||
+        session.personB.insideBuilding !== session.home) continue;
+    const a = session.personA.body.getPosition();
+    const b = session.personB.body.getPosition();
+    const centerX = (a.x + b.x) * 0.5;
+    const centerY = Math.max(a.y, b.y) + 1.05;
+    const bob = Math.sin(time * 0.004 + session.heartTime * 2) * 0.08;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(236, 112, 158, 0.45)";
+    ctx.shadowBlur = Math.max(2, view.scale * 0.07);
+    for (let i = 0; i < 3; i++) {
+      const p = worldToScreen(centerX + (i - 1) * 0.23, centerY + bob + (i % 2) * 0.1);
+      ctx.globalAlpha = 0.78 + Math.sin(time * 0.003 + i) * 0.16;
+      ctx.fillStyle = i === 1 ? "#f17aa9" : "#f5a0bd";
+      ctx.font = "bold " + Math.max(8, Math.min(14, view.scale * 0.38)) + "px system-ui, sans-serif";
+      ctx.fillText("♥", p.x, p.y);
+    }
+    ctx.restore();
+  }
+}
+
 function drawHomeDetails() {
   if (activeWorld !== "city") return;
   for (const home of buildingGroups) {
@@ -2131,6 +2379,7 @@ function draw(time) {
   drawHomeDetails();
   drawFireEffects(time);
   for (const entry of entries) if (entry.kind === "npc") drawEntry(entry);
+  drawNPCAffectionHearts(time);
   drawNPCNames();
   drawSoftStructureSelection();
   ctx.restore();
@@ -2908,6 +3157,7 @@ function updateNPCs(dt) {
   updateNPCCommunications(dt);
   updateNPCFamilies(dt);
   updateNPCRelationships(dt);
+  updateNPCAffectionSessions(dt);
   assignAdultNPCJobs(dt);
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
@@ -3023,6 +3273,24 @@ function updateNPCs(dt) {
     }
 
     const group = entry.insideBuilding;
+
+    // Las personas que acordaron un encuentro van juntas al lugar elegido.
+    if (entry.affectionSession && entry.affectionSession.active) {
+      const session = entry.affectionSession;
+      if (group && group !== session.home &&
+          entry.aiState !== "evacuating" && entry.aiState !== "flee") {
+        entry.exitDirection = position.x >= group.centerX ? 1 : -1;
+        entry.aiState = "leaving";
+        entry.thought = "Sale para encontrarse con " +
+          (entry === session.personA ? session.personB.name : session.personA.name);
+      } else if (!group && session.home && session.home.structure &&
+          !session.home.structure.removed) {
+        entry.targetBuilding = session.home;
+        entry.aiState = "approach";
+        entry.thinkTimer = Math.max(entry.thinkTimer, 1.1);
+        entry.thought = "Se dirige a un lugar privado para estar juntos";
+      }
+    }
 
     // Los adultos salen de edificios y caminan para encontrarse con la persona
     // que están conociendo. No se teletransportan para formar la pareja.
@@ -3243,6 +3511,33 @@ function updateNPCs(dt) {
           continue;
         }
         entry.doorwayClearanceTimer = 0;
+      }
+
+      if (entry.affectionSession && entry.affectionSession.active &&
+          entry.affectionSession.home === group && group.fireLevel <= 0.015 &&
+          entry.aiState !== "evacuating" && entry.aiState !== "leaving") {
+        const session = entry.affectionSession;
+        const side = entry === session.personA ? -1 : 1;
+        const targetX = clamp(group.centerX + side * 0.43,
+          group.x + 0.58, group.x + group.width - 0.58);
+        const dx = targetX - position.x;
+        if (Math.abs(dx) > 0.16) {
+          driveNPC(entry, Math.sign(dx), 0.48);
+        } else {
+          const currentVelocity = body.getLinearVelocity();
+          const mass = Math.max(0.1, body.getMass());
+          body.applyForceToCenter(V(
+            -currentVelocity.x * mass * 7,
+            -currentVelocity.y * mass * 2.4
+          ), true);
+        }
+        entry.aiState = "bonding";
+        entry.thought = session.kind === "affair"
+          ? "Pasa un momento a solas con " +
+            (entry === session.personA ? session.personB.name : session.personA.name)
+          : "Pasa un momento tranquilo con su pareja";
+        balanceNPC(entry);
+        continue;
       }
 
       if (entry.home === group && group.fireLevel <= 0.015 &&
@@ -3551,6 +3846,12 @@ function updateNPCs(dt) {
         balanceNPC(entry);
         continue;
       }
+    }
+
+    if (entry.affectionSession && entry.affectionSession.active && !group) {
+      entry.targetBuilding = entry.affectionSession.home;
+      entry.aiState = "approach";
+      entry.thinkTimer = Math.max(entry.thinkTimer, 1.1);
     }
 
     if (entry.thinkTimer <= 0) {
