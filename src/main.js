@@ -40,6 +40,11 @@ let entries = [];
 let buildingGroups = [];
 let npcJobAssignmentTimer = 0;
 let npcPartnerSearchTimer = 12;
+let npcMinorRelationshipTimer = 9;
+let citySchool = null;
+let policeStation = null;
+let schoolIsOpen = false;
+let schoolScheduleTimer = 18;
 let cemeterySite = null;
 let cemeteryGraves = [];
 let pendingImpacts = [];
@@ -145,6 +150,17 @@ const NPC_COLLISION_CATEGORY = 0x0002;
 const BUILDING_INTERIOR_CATEGORY = 0x0004;
 const NPC_OUTSIDE_MASK = 0xFFF9; // Ignora NPC y plataformas interiores.
 const NPC_INSIDE_MASK = 0xFFFD;  // Ignora NPC, pero conserva pisos y escaleras.
+
+function makeServiceBuilding(x, floors, columns, serviceType, label) {
+  const group = makeBuilding(x, floors, columns);
+  if (!group || !group.structure) return null;
+  group.serviceType = serviceType;
+  group.serviceLabel = label;
+  group.label = label;
+  group.employees = group.employees || [];
+  for (const part of group.parts || []) part.label = label;
+  return group;
+}
 
 function createBuildingPhysics(group) {
   const structure = group.structure;
@@ -409,6 +425,8 @@ function makeNPC(x = 1, y = 0.86, options = {}) {
     },
     memory: [], beliefs: Object.create(null),
     socialTarget: null, relationship: null, relationshipCooldown: 0,
+    minorPartner: null, minorRelationship: null,
+    jobApplication: null,
     griefTimer: 0, grievingFor: null, goalHistory: [],
     decisionTimer: 0, lastGoal: "explorar",
     perceptionTimer: Math.random() * 0.6,
@@ -1047,6 +1065,7 @@ function updateNPCRelationshipDynamics(dt) {
 function updateNPCRelationships(dt) {
   if (activeWorld !== "city") return;
   updateNPCRelationshipDynamics(dt);
+  updateNPCMinorRelationships(dt);
   npcPartnerSearchTimer = Math.max(0, npcPartnerSearchTimer - dt);
   if (npcPartnerSearchTimer > 0) return;
   npcPartnerSearchTimer = 22 + Math.random() * 12;
@@ -1096,6 +1115,109 @@ function updateNPCRelationships(dt) {
       person.aiState = "seeking-partner";
     }
   }
+}
+
+function endNPCMinorRelationship(person, partner, reason = "El noviazgo terminó") {
+  if (!person || !partner || person.minorPartner !== partner ||
+      partner.minorPartner !== person) return;
+  person.minorPartner = null;
+  partner.minorPartner = null;
+  person.minorRelationship = null;
+  partner.minorRelationship = null;
+  if (!person.dead && !person.removed) {
+    person.thought = reason;
+    person.mood = "tranquilo";
+    person.moodTimer = 3;
+  }
+  if (!partner.dead && !partner.removed) {
+    partner.thought = reason;
+    partner.mood = "tranquilo";
+    partner.moodTimer = 3;
+  }
+}
+
+function updateNPCMinorRelationships(dt) {
+  const minors = entries.filter(person =>
+    person.kind === "npc" && !person.dead && !person.removed &&
+    (person.ageYears || 0) >= 13 && (person.ageYears || 0) < 18
+  );
+
+  // Relaciones adolescentes breves, separadas del sistema adulto:
+  // no hay convivencia, encuentros privados ni nacimientos.
+  for (const person of minors) {
+    const partner = person.minorPartner;
+    if (!partner || entries.indexOf(person) > entries.indexOf(partner)) continue;
+    const valid = !partner.dead && !partner.removed &&
+      (partner.ageYears || 0) >= 13 && (partner.ageYears || 0) < 18 &&
+      Math.abs((person.ageYears || 0) - (partner.ageYears || 0)) <= 2.5;
+    if (!valid) {
+      endNPCMinorRelationship(person, partner, "El noviazgo terminó");
+      continue;
+    }
+    const relationship = person.minorRelationship || partner.minorRelationship;
+    if (!relationship) {
+      endNPCMinorRelationship(person, partner);
+      continue;
+    }
+    person.minorRelationship = partner.minorRelationship = relationship;
+    relationship.remaining = Math.max(0, (relationship.remaining || 0) - dt);
+    if (relationship.remaining <= 0) {
+      endNPCMinorRelationship(person, partner, "Decidieron terminar su noviazgo");
+    }
+  }
+
+  npcMinorRelationshipTimer = Math.max(0, npcMinorRelationshipTimer - dt);
+  if (npcMinorRelationshipTimer > 0) return;
+  npcMinorRelationshipTimer = 18 + Math.random() * 15;
+  const available = minors.filter(person =>
+    !person.minorPartner && !person.partner && !person.partnerCandidate &&
+    !person.affectionSession && (person.griefTimer || 0) <= 0 &&
+    person.aiState !== "evacuating" && person.aiState !== "flee"
+  );
+  if (available.length < 2) return;
+
+  const candidates = [];
+  for (let i = 0; i < available.length; i++) {
+    for (let j = i + 1; j < available.length; j++) {
+      const a = available[i], b = available[j];
+      if (!a.gender || !b.gender || a.gender === b.gender) continue;
+      const ageGap = Math.abs((a.ageYears || 0) - (b.ageYears || 0));
+      if (ageGap > 2.5) continue;
+      const pa = a.body.getPosition(), pb = b.body.getPosition();
+      const distance = Math.hypot(pa.x - pb.x, pa.y - pb.y);
+      const sameSchool = a.insideBuilding === citySchool && b.insideBuilding === citySchool;
+      const score = 1.2 - ageGap * 0.24 - distance * 0.035 +
+        (sameSchool ? 0.45 : 0) +
+        (a.personality === "sociable" || b.personality === "sociable" ? 0.12 : 0) +
+        Math.random() * 0.22;
+      candidates.push({ a, b, score });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  const chosen = candidates[0];
+  if (!chosen) return;
+
+  const relationship = { remaining: 22 + Math.random() * 24 };
+  chosen.a.minorPartner = chosen.b;
+  chosen.b.minorPartner = chosen.a;
+  chosen.a.minorRelationship = chosen.b.minorRelationship = relationship;
+  chosen.a.mood = chosen.b.mood = "feliz";
+  chosen.a.moodTimer = chosen.b.moodTimer = relationship.remaining;
+  chosen.a.thought = "Está saliendo con " + chosen.b.name;
+  chosen.b.thought = "Está saliendo con " + chosen.a.name;
+  chosen.a.speech = "Me gusta pasar tiempo con " + chosen.b.name + ".";
+  chosen.b.speech = "Me gusta pasar tiempo con " + chosen.a.name + ".";
+  chosen.a.speechTimer = chosen.b.speechTimer = 3.2;
+  toast(chosen.a.name + " y " + chosen.b.name + " comenzaron un noviazgo");
+}
+
+function updateNPCSchoolSchedule(dt) {
+  if (!citySchool || !citySchool.structure || citySchool.structure.removed) return;
+  schoolScheduleTimer -= dt;
+  if (schoolScheduleTimer > 0) return;
+  schoolIsOpen = !schoolIsOpen;
+  schoolScheduleTimer = schoolIsOpen ? 42 : 30;
+  toast(schoolIsOpen ? "La escuela abrió sus puertas" : "Terminó la jornada escolar");
 }
 
 function updateNPCFamilies(dt) {
@@ -1267,7 +1389,14 @@ function buildCity() {
     makeBuilding(15.1, 4, 5)
   ];
 
-  // Tres viviendas pequeñas: cada vecino tiene una casa asignada.
+  // Servicios públicos y comercios del barrio.
+  policeStation = makeServiceBuilding(32.8, 2, 4, "police", "Comisaría");
+  const firstShop = makeServiceBuilding(38.0, 1, 3, "shop", "Tienda");
+  const secondShop = makeServiceBuilding(42.1, 1, 3, "shop", "Tienda");
+  const supermarket = makeServiceBuilding(46.2, 2, 4, "supermarket", "Supermercado");
+  const bank = makeServiceBuilding(51.1, 2, 4, "bank", "Banco");
+  citySchool = makeServiceBuilding(56.0, 2, 5, "school", "Escuela");
+
   const homes = [
     makeBuilding(-15.0, 1, 3, 0.9),
     makeBuilding(-10.3, 1, 3, 0.9),
@@ -1280,9 +1409,22 @@ function buildCity() {
   ].filter(Boolean);
   if (residents.length >= 2) makeNPCFamily(residents[0], residents[1], homes[0]);
 
-  // Personal de los dos edificios principales.
+  // Empleados de cada servicio: solo los adultos pueden ocupar estos puestos.
   makeNPCWorker(mainBuildings[0], "Recepcionista");
   makeNPCWorker(mainBuildings[1], "Técnico de mantenimiento");
+  if (policeStation) makeNPCWorker(policeStation, "Policía");
+  if (firstShop) makeNPCWorker(firstShop, "Comerciante");
+  if (secondShop) makeNPCWorker(secondShop, "Comerciante");
+  if (supermarket) {
+    makeNPCWorker(supermarket, "Cajero/a");
+    makeNPCWorker(supermarket, "Repositor/a");
+  }
+  if (bank) makeNPCWorker(bank, "Banquero/a");
+  if (citySchool) {
+    makeNPCWorker(citySchool, "Maestro/a");
+    makeNPCWorker(citySchool, "Maestro/a");
+  }
+
   if (landMapStyle === "city") {
     generatedRandomBuildingCount = addRandomCityBuildings(cityRandomBuildingCount);
   } else {
@@ -1332,6 +1474,11 @@ function clearWorld() {
     }
   }
   entries = [];
+  citySchool = null;
+  policeStation = null;
+  schoolIsOpen = false;
+  schoolScheduleTimer = 18;
+  npcMinorRelationshipTimer = 9;
   cemeterySite = null;
   cemeteryGraves = [];
   if (particleWorld) particleWorld.clear();
