@@ -2237,7 +2237,9 @@ function drawEntry(entry) {
       }
     }
   } else if (entry.kind === "npc") {
-    const bodyColor = entry.dead ? "#4b555a" : "#354b5e";
+    const bodyColor = entry.dead ? "#4b555a" :
+      entry.job === "Policía" ? "#263e70" :
+      entry.job === "Maestro/a" ? "#536b78" : "#354b5e";
     const skinColor = entry.dead ? "#747e82" : "#e8b985";
     ctx.fillStyle = bodyColor;
     ctx.beginPath();
@@ -2448,7 +2450,8 @@ function drawNPCNames() {
     const label = entry.job
       ? nameTag + " · " + entry.job
       : entry.isChild
-        ? nameTag + " · " + Math.floor(entry.ageYears || 0) + " años"
+        ? nameTag + " · " + Math.floor(entry.ageYears || 0) + " años" +
+          (entry.minorPartner ? " · Noviazgo" : "")
         : nameTag;
     const width = Math.min(156, Math.max(38, ctx.measureText(label).width + 12));
     ctx.fillStyle = entry.dead ? "rgba(40,48,52,0.78)" : "rgba(248,248,239,0.9)";
@@ -2492,6 +2495,58 @@ function drawNPCAffectionHearts(time) {
       ctx.font = "bold " + Math.max(8, Math.min(14, view.scale * 0.38)) + "px system-ui, sans-serif";
       ctx.fillText("♥", p.x, p.y);
     }
+    ctx.restore();
+  }
+}
+
+function drawNPCMinorDatingHearts(time) {
+  for (const person of entries) {
+    const partner = person.minorPartner;
+    if (person.kind !== "npc" || !partner || person.dead || person.removed ||
+        entries.indexOf(person) > entries.indexOf(partner) ||
+        partner.dead || partner.removed) continue;
+    const a = person.body.getPosition();
+    const b = partner.body.getPosition();
+    if (Math.hypot(a.x - b.x, a.y - b.y) > 3.8) continue;
+    const p = worldToScreen((a.x + b.x) * 0.5,
+      Math.max(a.y, b.y) + 0.98 + Math.sin(time * 0.003) * 0.06);
+    ctx.save();
+    ctx.globalAlpha = 0.82;
+    ctx.textAlign = "center";
+    ctx.font = "bold " + Math.max(7, Math.min(11, view.scale * 0.28)) + "px system-ui, sans-serif";
+    ctx.fillStyle = "#ef91b3";
+    ctx.fillText("♥", p.x, p.y);
+    ctx.restore();
+  }
+}
+
+function drawCityServiceSigns() {
+  if (activeWorld !== "city") return;
+  const labels = {
+    police: "POLICÍA",
+    shop: "TIENDA",
+    supermarket: "SUPERMERCADO",
+    bank: "BANCO",
+    school: "ESCUELA"
+  };
+  for (const group of buildingGroups) {
+    if (!group || !group.serviceType || !group.structure || group.structure.removed) continue;
+    const center = worldToScreen(group.centerX, group.baseY + group.height + 0.55);
+    const label = labels[group.serviceType] || group.serviceLabel || "SERVICIO";
+    ctx.save();
+    ctx.font = "bold " + Math.max(7, Math.min(10, view.scale * 0.28)) + "px system-ui, sans-serif";
+    const width = Math.max(48, ctx.measureText(label).width + 14);
+    ctx.fillStyle = group.serviceType === "police"
+      ? "rgba(39,61,99,0.92)" : "rgba(245,242,229,0.94)";
+    ctx.strokeStyle = "rgba(34,49,61,0.8)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(center.x - width * 0.5, center.y - 9, width, 18, 5);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = group.serviceType === "police" ? "#ffffff" : "#253b4c";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, center.x, center.y, width - 8);
     ctx.restore();
   }
 }
@@ -2545,9 +2600,11 @@ function draw(time) {
   if (particleWorld) particleWorld.draw(ctx, worldToScreen, view.scale);
   if (softMatter) softMatter.draw(ctx, worldToScreen, view.scale, showStructureDebug);
   drawHomeDetails();
+  drawCityServiceSigns();
   drawFireEffects(time);
   for (const entry of entries) if (entry.kind === "npc") drawEntry(entry);
   drawNPCAffectionHearts(time);
+  drawNPCMinorDatingHearts(time);
   drawNPCNames();
   drawSoftStructureSelection();
   ctx.restore();
@@ -3196,6 +3253,14 @@ function leaveBuilding(entry, group, flee = false) {
   entry.insideBuilding = null;
   entry.targetBuilding = null;
   entry.floorLevel = 0;
+  if (!flee && entry.job === "Policía" && group === entry.workplace) {
+    entry.aiState = "patrolling";
+    entry.policePatrolTimer = 17 + Math.random() * 13;
+    entry.policeTurnTimer = 3 + Math.random() * 3;
+    entry.walkDirection = Math.random() < 0.5 ? -1 : 1;
+    entry.thought = "Patrulla las calles del barrio";
+    entry.thinkTimer = entry.policePatrolTimer;
+  } else {
   // Después de una separación, termina de salir antes de caminar a su nueva casa.
   const nextHome = entry.moveToHomeAfterExit;
   if (nextHome && nextHome.structure && !nextHome.structure.removed) {
@@ -3210,6 +3275,7 @@ function leaveBuilding(entry, group, flee = false) {
     entry.thought = flee ? "Alejándose del peligro" :
       entry.socialTarget ? "Sale para encontrarse con otra persona" : "Volviendo a explorar";
     entry.thinkTimer = flee ? 2.8 : 1.5;
+  }
   }
   // No teletransportar: sale por el hueco y conserva la velocidad real.
   entry.walkDirection = entry.exitDirection || entry.walkDirection || 1;
@@ -3259,26 +3325,66 @@ function assignAdultNPCJobs(dt) {
   npcJobAssignmentTimer = Math.max(0, npcJobAssignmentTimer - dt);
   if (npcJobAssignmentTimer > 0) return;
   npcJobAssignmentTimer = 2.5;
-  const workplaces = buildingGroups.filter(group =>
-    group && !group.isHome && group.structure && !group.structure.removed &&
-    group.fireLevel <= 0.015 && group.structure.visual && group.structure.visual.doorway
+
+  const genericWorkplaces = buildingGroups.filter(group =>
+    group && !group.isHome && !group.serviceType &&
+    group.structure && !group.structure.removed && group.fireLevel <= 0.015 &&
+    group.structure.visual && group.structure.visual.doorway
   );
-  if (!workplaces.length) return;
-  const jobs = ["Recepcionista", "Técnico de mantenimiento", "Seguridad", "Limpieza",
-    "Comerciante", "Operador de instalaciones", "Archivista", "Conserje"];
+  const jobs = ["Recepcionista", "Técnico de mantenimiento", "Seguridad",
+    "Limpieza", "Operador de instalaciones", "Archivista", "Conserje"];
   const assignedAdults = entries.filter(person =>
-    person.kind === "npc" && !person.dead && !person.removed && !person.isChild &&
-    (person.ageYears || 0) >= 18 && person.job
+    person.kind === "npc" && !person.dead && !person.removed &&
+    !person.isChild && (person.ageYears || 0) >= 18 && person.job
   );
   const usedJobs = new Set(assignedAdults.map(person => person.job));
-  let jobIndex = 0;
   const unemployed = entries.filter(person =>
-    person.kind === "npc" && !person.dead && !person.removed && !person.isChild &&
-    (person.ageYears || 0) >= 18 && !person.job && !person.workplace
+    person.kind === "npc" && !person.dead && !person.removed &&
+    !person.isChild && (person.ageYears || 0) >= 18 &&
+    !person.job && !person.workplace && !person.jobApplication
   );
+
+  const policeStaff = policeStation
+    ? (policeStation.employees || []).filter(worker => worker && !worker.dead && !worker.removed).length
+    : 0;
+  const pendingPoliceApplications = entries.filter(person =>
+    person.jobApplication && person.jobApplication.job === "Policía"
+  ).length;
+  let pendingCount = pendingPoliceApplications;
+  let jobIndex = 0;
+
   for (const person of unemployed) {
+    // Un adulto puede postularse a la comisaría: debe acudir, esperar
+    // la evaluación y solo entonces recibe el empleo de policía.
+    if (policeStation && policeStation.structure && !policeStation.structure.removed &&
+        policeStaff + pendingCount < 3 &&
+        (person.personality === "prudente" || Math.random() < 0.34)) {
+      person.jobApplication = {
+        job: "Policía",
+        workplace: policeStation,
+        timer: 4 + Math.random() * 4,
+        approved: Math.random() < 0.88
+      };
+      pendingCount++;
+      person.targetBuilding = policeStation;
+      person.currentPlan = { type: "apply-for-job", group: policeStation, partner: null };
+      person.thought = "Prepara su solicitud para entrar en la policía";
+      person.speech = "Voy a presentar mi solicitud en la comisaría.";
+      person.speechTimer = 3.8;
+      if (person.insideBuilding && person.insideBuilding !== policeStation) {
+        person.exitDirection = person.body.getPosition().x >= person.insideBuilding.centerX ? 1 : -1;
+        person.aiState = "leaving";
+      } else if (person.insideBuilding === policeStation) {
+        person.aiState = "applying";
+      } else {
+        person.aiState = "approach";
+      }
+      continue;
+    }
+
+    if (!genericWorkplaces.length) continue;
     let workplace = null, lowestLoad = Infinity;
-    for (const candidate of workplaces) {
+    for (const candidate of genericWorkplaces) {
       const staff = (candidate.employees || []).filter(worker =>
         worker && !worker.dead && !worker.removed
       ).length;
@@ -3326,6 +3432,7 @@ function updateNPCs(dt) {
   updateNPCFamilies(dt);
   updateNPCRelationships(dt);
   updateNPCAffectionSessions(dt);
+  updateNPCSchoolSchedule(dt);
   assignAdultNPCJobs(dt);
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
@@ -3441,6 +3548,119 @@ function updateNPCs(dt) {
     }
 
     const group = entry.insideBuilding;
+
+    // Solicitud policial: el adulto acude a la comisaría y espera una respuesta.
+    if (entry.jobApplication) {
+      const application = entry.jobApplication;
+      const target = application.workplace;
+      if (!target || !target.structure || target.structure.removed ||
+          target.fireLevel > 0.015) {
+        entry.jobApplication = null;
+        entry.targetBuilding = null;
+        entry.aiState = group ? "inside" : "wandering";
+      } else if (group === target) {
+        application.timer -= dt;
+        entry.aiState = "applying";
+        entry.thought = "Espera la respuesta de su solicitud policial";
+        const applicationVelocity = body.getLinearVelocity();
+        body.applyForceToCenter(V(-applicationVelocity.x * body.getMass() * 5,
+          -applicationVelocity.y * body.getMass() * 2), true);
+        if (application.timer <= 0) {
+          if (application.approved) {
+            entry.job = application.job;
+            entry.workplace = target;
+            target.employees = target.employees || [];
+            if (!target.employees.includes(entry)) target.employees.push(entry);
+            entry.label = "Persona · " + entry.name + " · Policía";
+            entry.workScanTimer = 8;
+            entry.thinkTimer = 4;
+            entry.aiState = "working";
+            entry.thought = "Fue aceptado/a en la policía";
+            toast(entry.name + " se unió a la policía");
+          } else {
+            entry.aiState = "inside";
+            entry.thought = "Su solicitud policial no fue aceptada esta vez";
+            entry.thinkTimer = 4;
+            toast(entry.name + " no fue aceptado/a en la policía");
+          }
+          entry.jobApplication = null;
+          entry.targetBuilding = null;
+          entry.currentPlan = null;
+        }
+        balanceNPC(entry);
+        continue;
+      } else if (group) {
+        if (entry.aiState !== "leaving" && entry.aiState !== "evacuating") {
+          entry.exitDirection = position.x >= group.centerX ? 1 : -1;
+          entry.aiState = "leaving";
+          entry.thought = "Sale para acudir a su solicitud policial";
+        }
+      } else {
+        entry.targetBuilding = target;
+        entry.aiState = "approach";
+      }
+    }
+
+    // Los alumnos de 6 a 17 años acuden a clase; fuera del horario vuelven a casa.
+    if (entry.isChild && (entry.ageYears || 0) >= 6 &&
+        (entry.ageYears || 0) < 18 && citySchool && citySchool.structure &&
+        !citySchool.structure.removed && citySchool.fireLevel <= 0.015 &&
+        entry.aiState !== "evacuating" && entry.aiState !== "flee" &&
+        entry.aiState !== "covering") {
+      if (schoolIsOpen && group !== citySchool) {
+        if (group) {
+          if (entry.aiState !== "leaving") {
+            entry.exitDirection = position.x >= group.centerX ? 1 : -1;
+            entry.aiState = "leaving";
+            entry.thought = "Sale para ir a la escuela";
+          }
+        } else {
+          entry.targetBuilding = citySchool;
+          entry.aiState = "approach";
+          entry.thought = "Va a la escuela";
+        }
+      } else if (!schoolIsOpen && group === citySchool) {
+        entry.exitDirection = position.x >= citySchool.centerX ? 1 : -1;
+        entry.aiState = "leaving";
+        entry.thought = "Regresa a casa al terminar las clases";
+      } else if (!schoolIsOpen && !group && entry.home &&
+          entry.home.structure && !entry.home.structure.removed) {
+        entry.targetBuilding = entry.home;
+        entry.aiState = "approach";
+        entry.thought = "Vuelve a casa después de la escuela";
+      }
+      if (group === citySchool && schoolIsOpen &&
+          entry.aiState !== "evacuating" && entry.aiState !== "leaving") {
+        entry.aiState = "studying";
+        entry.thought = "Está en clase";
+        const studentVelocity = body.getLinearVelocity();
+        body.applyForceToCenter(V(-studentVelocity.x * body.getMass() * 5,
+          -studentVelocity.y * body.getMass() * 2), true);
+        balanceNPC(entry);
+        continue;
+      }
+    }
+
+    // Los policías patrullan el barrio entre turnos dentro de la comisaría.
+    if (!group && entry.job === "Policía" && entry.aiState === "patrolling") {
+      entry.policePatrolTimer = Math.max(0, (entry.policePatrolTimer || 0) - dt);
+      entry.policeTurnTimer = Math.max(0, (entry.policeTurnTimer || 0) - dt);
+      if (entry.policeTurnTimer <= 0) {
+        entry.walkDirection *= -1;
+        entry.policeTurnTimer = 3 + Math.random() * 4;
+      }
+      if (entry.policePatrolTimer <= 0 && entry.workplace &&
+          entry.workplace.structure && !entry.workplace.structure.removed) {
+        entry.targetBuilding = entry.workplace;
+        entry.aiState = "approach";
+        entry.thought = "Vuelve a la comisaría tras la patrulla";
+      } else {
+        entry.thought = "Patrulla las calles del barrio";
+        driveNPC(entry, entry.walkDirection, 0.62);
+        balanceNPC(entry);
+        continue;
+      }
+    }
 
     // Las personas que acordaron un encuentro van juntas al lugar elegido.
     if (entry.affectionSession && entry.affectionSession.active) {
@@ -3708,6 +3928,17 @@ function updateNPCs(dt) {
         continue;
       }
 
+      if (entry.job === "Maestro/a" && group === entry.workplace &&
+          entry.aiState !== "evacuating" && entry.aiState !== "leaving") {
+        entry.aiState = "teaching";
+        entry.thought = schoolIsOpen ? "Imparte clases a sus alumnos" : "Prepara las clases";
+        const teacherVelocity = body.getLinearVelocity();
+        body.applyForceToCenter(V(-teacherVelocity.x * body.getMass() * 5,
+          -teacherVelocity.y * body.getMass() * 2), true);
+        balanceNPC(entry);
+        continue;
+      }
+
       if (entry.home === group && group.fireLevel <= 0.015 &&
           entry.needs.rest > 0.15 && entry.aiState !== "evacuating" &&
           entry.aiState !== "leaving") {
@@ -3778,8 +4009,24 @@ function updateNPCs(dt) {
         }
       }
 
-      // Los empleados recorren su edificio y cambian de planta como parte de su jornada.
-      if (entry.job && group === entry.workplace &&
+      // Los policías alternan vigilancia en la comisaría y patrullas exteriores.
+      if (entry.job === "Policía" && group === entry.workplace &&
+          entry.aiState !== "evacuating" && entry.aiState !== "leaving" &&
+          entry.aiState !== "stairs") {
+        if (entry.thinkTimer <= 0) {
+          entry.exitDirection = position.x >= group.centerX ? 1 : -1;
+          entry.aiState = "leaving";
+          entry.thought = "Sale a patrullar el barrio";
+        } else {
+          entry.aiState = "working";
+          driveNPC(entry, entry.walkDirection || 1, 0.28);
+          balanceNPC(entry);
+          continue;
+        }
+      }
+
+      // Los demás empleados recorren su edificio durante la jornada.
+      if (entry.job && group === entry.workplace && entry.job !== "Policía" &&
           entry.aiState !== "evacuating" && entry.aiState !== "leaving" &&
           entry.aiState !== "stairs") {
         if (entry.aiState !== "working") entry.aiState = "working";
