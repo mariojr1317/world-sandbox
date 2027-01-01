@@ -6,44 +6,62 @@
 .environment-readout{margin:8px 6px;padding:8px 9px;border:1px solid #294357;border-radius:6px;background:#142431;color:#9bb2c4;font-size:9px;letter-spacing:.2px}.disaster-tool{border-color:#4c3d32;background:#241f1d}.disaster-tool span{color:#e7a875}.disaster-tool:hover{background:#3b2b24;border-color:#9c6e4a}.airflow-toggle.active{background:#1d3a43;border-color:#4a98a9;color:#effcff}.airflow-toggle.active span{color:#91e6f0}#earthquake-btn.active{background:#493027;border-color:#be7952}#tsunami-btn.active{background:#193b52;border-color:#4e9bc1}
 .ocean-controls{margin-top:8px;padding:0 2px 14px;border-top:1px solid #29475a}.sea-mode-banner{display:flex;align-items:center;gap:10px;margin:10px 4px 16px;padding:12px 10px;border:1px solid #32647a;border-radius:8px;background:linear-gradient(135deg,#17394b,#102432)}.sea-mode-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:#20536a;color:#9be9f8;font-size:23px}.sea-mode-banner b{display:block;font-size:10px;letter-spacing:1.2px;color:#dff8ff}.sea-mode-banner small{display:block;margin-top:4px;font-size:9px;color:#8fb7c8}.ocean-controls .panel-heading{margin-top:12px;color:#78b9d0}.ocean-controls .sea-tool{width:calc(50% - 5px);min-height:56px;display:inline-flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;margin:2px 1px;padding:7px 4px;border:1px solid #29495d;background:#142a39;text-align:center;font-size:9px}.ocean-controls .sea-tool span{width:auto;margin:0;font-size:18px;color:#78cce2}.ocean-controls .sea-tool:hover,.ocean-controls .sea-tool.active{background:#20475b;border-color:#59b5d0;color:#f2fcff}.ocean-controls .sea-tool.active{box-shadow:inset 0 0 0 1px #59b5d044}.ocean-controls .sea-select{border-color:#31566c;background:#122635}.ocean-controls input[type=range]{accent-color:#55c5e2}.sea-spawn{background:#142e3d;border:1px solid #2d586d}.sea-spawn span{color:#81d8ec}@media(max-width:760px){.ocean-controls .sea-tool{width:calc(50% - 4px);font-size:8px;min-height:52px}.sea-mode-banner{padding:9px 7px}.sea-mode-banner small{font-size:8px}}
 .extinguish-tool{border-color:#72513a;background:#2e261f;color:#f2d1a8}.extinguish-tool span{color:#f2b76d}.extinguish-tool:hover{background:#443326;border-color:#b38350;color:#fff1dc}
-
-/* Mobile layout: keep the full tool palette scrollable above a large touch canvas. */
+/* Portrait mobile layout. */
 @media (max-width:600px){
   html,body,#app{width:100%;height:100%;min-height:100%;overflow:hidden}
   .topbar{height:56px;min-height:56px;padding:0 9px;gap:6px}
   .brand{gap:7px;font-size:10px;letter-spacing:.7px;white-space:nowrap}
   .brand-mark{width:29px;height:29px;border-radius:8px;font-size:17px}
   .brand small{font-size:7px;letter-spacing:1px}
-  .top-actions{gap:5px}
-  .top-button{padding:8px 9px;font-size:10px;white-space:nowrap;min-height:36px}
+  .top-actions{gap:5px}.top-button{padding:8px 9px;font-size:10px;white-space:nowrap;min-height:36px}
   .workspace{height:calc(100dvh - 84px);min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(125px,34dvh) minmax(0,1fr);gap:1px}
   .toolbar{grid-column:1;grid-row:1;width:100%;max-height:34dvh;min-height:0;padding:10px 10px 18px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
   .toolbar .tool{min-height:38px;padding:9px 10px;font-size:12px;touch-action:manipulation}
-  .toolbar .panel-heading{font-size:9px;margin-top:8px}
-  .toolbar .hint{font-size:10px}
+  .toolbar .panel-heading{font-size:9px;margin-top:8px}.toolbar .hint{font-size:10px}
   .toolbar input[type=range]{min-height:28px;touch-action:pan-y}
   .toolbar select,.toolbar input,.toolbar textarea{font-size:14px;min-height:36px}
-  .viewport{grid-column:1;grid-row:2;min-height:0;width:100%;height:100%;touch-action:none}
-  #scene{touch-action:none}
-  .inspector{display:none}
-  .scene-title{top:8px;left:8px;padding:7px 9px;font-size:8px}
+  .viewport{grid-column:1;grid-row:2;min-height:0;width:100%;height:100%;touch-action:none}#scene{touch-action:none}
+  .inspector{display:none}.scene-title{top:8px;left:8px;padding:7px 9px;font-size:8px}
   .coordinates{top:8px;right:8px;padding:7px 8px;font-size:8px}
   .selection-card{left:8px;bottom:8px;min-width:135px;max-width:190px;padding:8px 10px}
-  .selection-card strong{font-size:11px}
-  .selection-card>span:last-child{font-size:9px}
-  .viewport-help{display:none}
-  .footer{height:28px;padding:0 9px;font-size:6px;letter-spacing:.4px;gap:6px}
+  .selection-card strong{font-size:11px}.selection-card>span:last-child{font-size:9px}
+  .viewport-help{display:none}.footer{height:28px;padding:0 9px;font-size:6px;letter-spacing:.4px;gap:6px}
   #toast{bottom:34px;max-width:calc(100vw - 28px);text-align:center}
 }
 @media (max-width:380px){
-  .brand small{display:none}
-  .brand{font-size:9px}
-  .top-button{padding:7px;font-size:9px}
-  .workspace{grid-template-rows:minmax(115px,32dvh) minmax(0,1fr)}
-  .toolbar{max-height:32dvh}
+  .brand small{display:none}.brand{font-size:9px}.top-button{padding:7px;font-size:9px}
+  .workspace{grid-template-rows:minmax(115px,32dvh) minmax(0,1fr)}.toolbar{max-height:32dvh}
   .footer span:last-child{display:none}
 }
 @media (max-height:520px) and (max-width:900px){
-  .workspace{grid-template-rows:minmax(95px,28dvh) minmax(0,1fr)}
-  .toolbar{max-height:28dvh}
+  .workspace{grid-template-rows:minmax(95px,28dvh) minmax(0,1fr)}.toolbar{max-height:28dvh}
+}
+/* Landscape phones: tools in a compact left rail and simulation uses the remaining width. */
+@media (orientation:landscape) and (max-width:900px) and (max-height:600px){
+  html,body,#app{width:100%;height:100%;min-height:0;overflow:hidden}
+  .topbar{height:44px;min-height:44px;padding:0 9px}
+  .brand{font-size:9px;gap:6px;letter-spacing:.5px}
+  .brand-mark{width:26px;height:26px;font-size:15px}
+  .brand small{display:none}
+  .top-actions{gap:5px}.status{display:none}
+  .top-button{min-height:30px;padding:5px 8px;font-size:9px}
+  .workspace{height:calc(100dvh - 70px);min-height:0;grid-template-columns:minmax(118px,25vw) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:1px}
+  .toolbar{grid-column:1;grid-row:1;width:100%;height:100%;max-height:none;min-height:0;padding:7px 6px 12px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .toolbar .panel-heading{font-size:8px;margin:5px 4px 7px}
+  .toolbar .tool{min-height:32px;padding:6px;font-size:10px;gap:6px}
+  .toolbar .tool span{font-size:14px;width:16px}
+  .toolbar .hint{font-size:8px;margin:9px 4px}
+  .toolbar input[type=range]{min-height:22px}
+  .toolbar select,.toolbar input,.toolbar textarea{font-size:12px;min-height:29px}
+  .viewport{grid-column:2;grid-row:1;width:100%;height:100%;min-width:0;min-height:0}
+  #scene{touch-action:none}
+  .inspector{display:none}
+  .scene-title{top:6px;left:7px;padding:6px 8px;font-size:7px}
+  .coordinates{top:6px;right:7px;padding:6px 7px;font-size:7px}
+  .selection-card{left:7px;bottom:7px;min-width:120px;max-width:170px;padding:7px 9px}
+  .selection-card strong{font-size:10px}
+  .selection-card>span:last-child{font-size:8px}
+  .viewport-help{display:none}
+  .footer{height:26px;padding:0 8px;font-size:6px;letter-spacing:.3px}
+  #toast{bottom:31px;max-width:calc(100vw - 24px);text-align:center}
 }
