@@ -48,10 +48,19 @@
 
     surfaceAt(x) {
       const t = this.time;
+      const depth = Math.max(0.5, this.seaLevel + 8); // The ocean floor is at y = -8.
+      const direction = this.windDirection;
+      const waveNumberA = 0.18;
+      const waveNumberB = 0.075;
+      const waveNumberC = 0.31;
+      // Linear gravity-wave dispersion for finite water depth: omega² = g k tanh(k h).
+      const frequencyA = Math.sqrt(9.81 * waveNumberA * Math.tanh(waveNumberA * depth));
+      const frequencyB = Math.sqrt(9.81 * waveNumberB * Math.tanh(waveNumberB * depth));
+      const frequencyC = Math.sqrt(9.81 * waveNumberC * Math.tanh(waveNumberC * depth));
       let y = this.seaLevel + this.waveHeight * (
-        0.62 * Math.sin(x * 0.18 - t * this.waveSpeed * 1.15) +
-        0.25 * Math.sin(x * 0.075 + t * this.waveSpeed * 0.68) +
-        0.13 * Math.sin(x * 0.31 - t * this.waveSpeed * 0.52)
+        0.62 * Math.sin(waveNumberA * x - direction * t * frequencyA * this.waveSpeed) +
+        0.25 * Math.sin(waveNumberB * x - direction * t * frequencyB * this.waveSpeed + 0.8) +
+        0.13 * Math.sin(waveNumberC * x - direction * t * frequencyC * this.waveSpeed + 1.7)
       );
       for (const wake of this.wakes) {
         const dx = x - wake.x - wake.direction * (wake.age * 2.4);
@@ -71,7 +80,9 @@
     }
 
     currentAt(x, y = 0) {
-      let current = 0;
+      // Wind-driven surface drift weakens exponentially with depth.
+      const depth = Math.max(0, this.surfaceAt(x) - y);
+      let current = this.windDirection * this.wind * 0.018 * Math.exp(-depth / 4.5);
       for (const tsunami of this.tsunamis) {
         const center = tsunami.originX + tsunami.direction * tsunami.speed * tsunami.age;
         const dx = x - center;
