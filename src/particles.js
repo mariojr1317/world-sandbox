@@ -302,13 +302,22 @@
           // Quadratic air resistance: Fd = 1/2 rho Cd A v².
           // Liquid particles inside the ocean use fluid pressure/viscosity instead.
           if (!(p.kind === "water" && options.liquidPressure)) {
-            const windX = (options.wind || 0) * (options.windDirection || 1);
-            const windY = options.windY || 0;
+            const air = typeof options.airVelocityAt === "function"
+              ? options.airVelocityAt(p.x, p.y)
+              : null;
+            const windX = air && Number.isFinite(air.x)
+              ? air.x
+              : (options.wind || 0) * (options.windDirection || 1);
+            const windY = air && Number.isFinite(air.y)
+              ? air.y
+              : (options.windY || 0);
             const relativeX = p.vx - windX;
             const relativeY = p.vy - windY;
             const relativeSpeed = Math.hypot(relativeX, relativeY);
             if (relativeSpeed > 0.001) {
-              const airDensity = Number.isFinite(options.airDensity) ? options.airDensity : 1.225;
+              const airDensity = typeof options.airDensityAt === "function"
+                ? options.airDensityAt(p.y)
+                : Number.isFinite(options.airDensity) ? options.airDensity : 1.225;
               const area = Math.PI * p.radius * p.radius;
               const dragCoefficient = p.kind === "water" ? 0.47 : 0.82;
               const dragForce = 0.5 * airDensity * dragCoefficient * area * relativeSpeed * relativeSpeed;
