@@ -19,13 +19,24 @@
       this.windDirection = direction < 0 ? -1 : 1;
     }
 
+    airDensityAt(altitude = 0) {
+      // Approximate tropospheric density decay; altitude is measured in world metres.
+      const height = clamp(Number.isFinite(altitude) ? altitude : 0, 0, 12000);
+      return this.density * Math.exp(-height / 8500);
+    }
+
     windAt(x, y = 0) {
-      const heightShear = clamp(0.92 + Math.max(0, y) * 0.012, 0.82, 1.3);
-      const gust = Math.sin(this.time * 0.47 + x * 0.075) * 0.16 +
-        Math.sin(this.time * 0.21 - x * 0.031) * 0.09;
+      // A power-law profile approximates the increase of mean wind with height.
+      const height = Math.max(0, Number.isFinite(y) ? y : 0);
+      const heightShear = clamp(0.92 * Math.pow((height + 10) / 10, 0.14), 0.82, 1.45);
+      // Gust amplitude scales with the prevailing wind instead of staying constant in all weather.
+      const gust = (
+        Math.sin(this.time * 0.47 + x * 0.075) * 0.65 +
+        Math.sin(this.time * 0.21 - x * 0.031) * 0.35
+      ) * this.windSpeed * 0.08;
       return {
         x: (this.windSpeed + gust) * this.windDirection * heightShear,
-        y: Math.sin(this.time * 0.35 + x * 0.06) * 0.12
+        y: Math.sin(this.time * 0.35 + x * 0.06) * this.windSpeed * 0.012
       };
     }
 
@@ -46,9 +57,10 @@
         const area = entry.kind === "plane"
           ? 1.65
           : clamp((entry.width || 0.8) * (entry.height || 0.8) * 0.24, 0.18, 5.5);
-        const dragCoefficient = entry.kind === "plane" ? 0.045 :
+        const dragCoefficient = entry.kind === "plane" ? 0.035 :
           entry.kind === "npc" ? 0.92 : 1.05;
-        const dynamicPressure = 0.5 * this.density * relativeSpeed * relativeSpeed;
+        const airDensity = this.airDensityAt(position.y);
+        const dynamicPressure = 0.5 * airDensity * relativeSpeed * relativeSpeed;
         const drag = dynamicPressure * area * dragCoefficient * this.forceScale;
         body.applyForceToCenter({
           x: rx / relativeSpeed * drag,
@@ -56,19 +68,61 @@
         }, true);
 
         if (entry.kind === "plane") {
-          const flightSpeed = Math.hypot(velocity.x, velocity.y);
+          // Angle of attack is measured against the air-relative velocity, not ground speed.
+          const relativeAirX = velocity.x - air.x;
+          const relativeAirY = velocity.y - air.y;
+          const flightSpeed = Math.hypot(relativeAirX, relativeAirY);
           if (flightSpeed > 1.4) {
-            const flightAngle = Math.atan2(velocity.y, velocity.x);
+            const flightAngle = Math.atan2(relativeAirY, relativeAirX);
             const bodyAngle = body.getAngle();
             let aoa = bodyAngle - flightAngle;
             while (aoa > Math.PI) aoa -= TAU;
             while (aoa < -Math.PI) aoa += TAU;
-            const liftCoefficient = clamp(0.18 + aoa * 3.4, -0.75, 1.25);
-            const lift = dynamicPressure * 1.65 * liftCoefficient * this.forceScale;
+
+            // Linear lift below the critical angle, followed by a gradual stall.
+            const stallAngle = 15 * Math.PI / 180;
+            const deepStallAngle = 40 * Math.PI / 180;
+            const absAoA = Math.abs(aoa);
+            let liftCoefficient = clamp(0.12 + aoa * 4.0, -1.1, 1.1);
+            if (absAoA > stallAngle) {
+              const sign = aoa < 0 ? -1 : 1;
+              const stallStart = Math.abs(clamp(0.12 + sign * stallAngle * 4.0, -1.1, 1.1));
+              if (absAoA < deepStallAngle) {
+                const progress = (absAoA - stallAngle) / (deepStallAngle - stallAngle);
+                liftCoefficient = sign * (stallStart + (0.35 - stallStart) * progress);
+              } else {
+                const progress = clamp(
+                  (absAoA - deepStallAngle) / (Math.PI / 2 - deepStallAngle), 0, 1
+                );
+                liftCoefficient = sign * 0.35 * Math.cos(progress * Math.PI / 2);
+              }
+            }
+
+            const wingArea = 1.65;
+            const lift = dynamicPressure * wingArea * liftCoefficient * this.forceScale;
             body.applyForceToCenter({
               x: -Math.sin(flightAngle) * lift,
               y: Math.cos(flightAngle) * lift
             }, true);
+
+            // Induced drag rises with lift; separated flow adds drag near and beyond stall.
+            const inducedCoefficient = 0.055 * liftCoefficient * liftCoefficient +
+              0.12 * Math.sin(aoa) * Math.sin(aoa);
+            const inducedDrag = dynamicPressure * wingArea * inducedCoefficient * this.forceScale;
+            body.applyForceToCenter({
+              x: -relativeAirX / flightSpeed * inducedDrag,
+              y: -relativeAirY / flightSpeed * inducedDrag
+            }, true);
+
+            // A mild restoring pitch moment and aerodynamic damping help the aircraft settle.
+            const angularVelocity = typeof body.getAngularVelocity === "function"
+              ? body.getAngularVelocity()
+              : 0;
+            body.applyTorque(
+              (-aoa * 0.1 - angularVelocity * 0.015) *
+              dynamicPressure * this.forceScale,
+              true
+            );
           }
         }
       }
