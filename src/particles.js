@@ -312,7 +312,12 @@
               const area = Math.PI * p.radius * p.radius;
               const dragCoefficient = p.kind === "water" ? 0.47 : 0.82;
               const dragForce = 0.5 * airDensity * dragCoefficient * area * relativeSpeed * relativeSpeed;
-              const dragAcceleration = dragForce / Math.max(0.02, p.mass);
+              // Explicit Euler drag must not reverse a particle's velocity relative to the air
+              // in a single substep; cap the deceleration to keep fast particles stable.
+              const dragAcceleration = Math.min(
+                dragForce / Math.max(0.02, p.mass),
+                relativeSpeed / h
+              );
               p.vx -= relativeX / relativeSpeed * dragAcceleration * h;
               p.vy -= relativeY / relativeSpeed * dragAcceleration * h;
             }
