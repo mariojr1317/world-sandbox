@@ -65,6 +65,7 @@ let viewWidth = 0;
 let viewHeight = 0;
 let dpr = 1;
 let pointerState = null;
+const touchPoints = new Map();
 
 const V = (x, y) => P.Vec2(x, y);
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -5316,6 +5317,17 @@ function useSeaTool(point, hit) {
 }
 
 canvas.addEventListener("pointerdown", event => {
+  if (event.pointerType === "touch") {
+    touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touchPoints.size === 2) {
+      const points = [...touchPoints.values()];
+      const midpoint = { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 };
+      pointerState = { type: "pinch", distance: Math.max(1, Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y)), anchor: screenToWorld(midpoint.x, midpoint.y) };
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (touchPoints.size > 2) return;
+  }
   if (event.button !== 0) return;
   const point = screenToWorld(event.clientX, event.clientY);
   const hit = pickEntry(point);
@@ -5394,6 +5406,22 @@ canvas.addEventListener("pointerdown", event => {
 });
 
 canvas.addEventListener("pointermove", event => {
+  if (event.pointerType === "touch" && touchPoints.has(event.pointerId)) {
+    touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointerState && pointerState.type === "pinch" && touchPoints.size >= 2) {
+      const points = [...touchPoints.values()].slice(0, 2);
+      const distance = Math.max(1, Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y));
+      const midpoint = { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 };
+      const before = screenToWorld(midpoint.x, midpoint.y);
+      view.scale = clamp(view.scale * distance / pointerState.distance, 14, 85);
+      const after = screenToWorld(midpoint.x, midpoint.y);
+      view.x += pointerState.anchor.x - after.x;
+      view.y += pointerState.anchor.y - after.y;
+      pointerState.distance = distance;
+      pointerState.anchor = screenToWorld(midpoint.x, midpoint.y);
+      return;
+    }
+  }
   if (!pointerState) return;
   if (pointerState.type === "pan") {
     const dx = event.clientX - pointerState.lastX;
@@ -5433,6 +5461,13 @@ canvas.addEventListener("pointermove", event => {
 });
 
 function finishPointer(event) {
+  if (event.pointerType === "touch") {
+    touchPoints.delete(event.pointerId);
+    if (pointerState && pointerState.type === "pinch") {
+      pointerState = null;
+      return;
+    }
+  }
   if (!pointerState) return;
   if (pointerState.type === "object") {
     const end = screenToWorld(event.clientX, event.clientY);
@@ -5446,7 +5481,7 @@ function finishPointer(event) {
   pointerState = null;
 }
 canvas.addEventListener("pointerup", finishPointer);
-canvas.addEventListener("pointercancel", () => pointerState = null);
+canvas.addEventListener("pointercancel", event => { if (event.pointerType === "touch") touchPoints.delete(event.pointerId); pointerState = null; });
 canvas.addEventListener("wheel", event => {
   event.preventDefault();
   const before = screenToWorld(event.clientX, event.clientY);
