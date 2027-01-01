@@ -423,7 +423,10 @@
       if (node.boundary && (windX || windY || node.vx || node.vy)) {
         const rx = windX - node.vx, ry = windY - node.vy;
         const relativeSpeed = Math.hypot(rx, ry);
-        const dynamicPressure = 0.5 * (env.airDensity || 1.225) * relativeSpeed * relativeSpeed;
+        const airDensity = typeof env.airDensityAt === "function"
+          ? env.airDensityAt(node.y)
+          : (Number.isFinite(env.airDensity) ? env.airDensity : 1.225);
+        const dynamicPressure = 0.5 * airDensity * relativeSpeed * relativeSpeed;
         const exposedArea = Math.sqrt(Math.max(0.001, node.volume)) * 0.42;
         const drag = dynamicPressure * exposedArea * mat.airDrag * 0.12;
         if (relativeSpeed > 0.001) {
@@ -446,8 +449,24 @@
           const current = typeof env.waterCurrentAt === "function" ? env.waterCurrentAt(node.x, node.y) : null;
           const currentX = current && Number.isFinite(current.x) ? current.x : 0;
           const currentY = current && Number.isFinite(current.y) ? current.y : 0;
-          fx += (currentX - node.vx) * mat.waterDrag * wet * 0.12;
-          fy += (currentY - node.vy) * mat.waterDrag * wet * 0.12;
+          // Quadratic hydrodynamic drag follows the local water-relative speed.
+          // Limit force so one explicit integration step cannot reverse that relative velocity.
+          const relativeWaterX = currentX - node.vx;
+          const relativeWaterY = currentY - node.vy;
+          const relativeWaterSpeed = Math.hypot(relativeWaterX, relativeWaterY);
+          if (relativeWaterSpeed > 0.001) {
+            const waterDensity = Number.isFinite(env.waterDensity) ? env.waterDensity : 1;
+            const wettedArea = Math.sqrt(Math.max(0.001, node.volume)) * 0.42 * wet;
+            const dragForce = 0.5 * waterDensity * mat.waterDrag *
+              wettedArea * relativeWaterSpeed * relativeWaterSpeed;
+            const nodeMass = Math.max(0.02, node.mass);
+            const stableDragForce = Math.min(
+              dragForce,
+              nodeMass * relativeWaterSpeed / Math.max(1 / 240, dt)
+            );
+            fx += relativeWaterX / relativeWaterSpeed * stableDragForce;
+            fy += relativeWaterY / relativeWaterSpeed * stableDragForce;
+          }
           if (mat.permeability > 0 && depth > 0.15) {
             node.moisture = clamp(node.moisture + mat.permeability * wet * dt * 0.06, 0, 1);
           }
