@@ -672,6 +672,7 @@ function beginNPCAffectionSession(personA, personB, kind = "family", homeOverrid
       (personA.ageYears || 0) < 18 || (personB.ageYears || 0) < 18 ||
       !personA.gender || !personB.gender || personA.gender === personB.gender ||
       personA.affectionSession || personB.affectionSession ||
+      (personA.affectionCooldown || 0) > 0 || (personB.affectionCooldown || 0) > 0 ||
       personA.aiState === "evacuating" || personB.aiState === "evacuating" ||
       personA.aiState === "flee" || personB.aiState === "flee") return false;
 
@@ -709,7 +710,9 @@ function beginNPCAffectionSession(personA, personB, kind = "family", homeOverrid
     home,
     personA,
     personB,
-    duration: 12 + Math.random() * 5,
+    duration: 9 + Math.random() * 4,
+    elapsed: 0,
+    maxElapsed: 75,
     stillTimer: 0,
     heartTime: 0
   };
@@ -740,6 +743,7 @@ function cancelNPCAffectionSession(session, message = "El encuentro se canceló"
     person.targetBuilding = null;
     person.currentPlan = null;
     if (!person.dead && !person.removed) {
+      person.affectionCooldown = Math.max(person.affectionCooldown || 0, 75 + Math.random() * 45);
       person.aiState = person.insideBuilding ? "inside" : "wandering";
       person.thinkTimer = 2;
       person.thought = message;
@@ -806,11 +810,14 @@ function completeNPCAffectionSession(session) {
   }
 
   session.active = false;
+  const cooldown = session.kind === "family" ? 220 + Math.random() * 110 : 180 + Math.random() * 90;
+  if (session.kind === "family") home.familyNextAttempt = cooldown;
   for (const person of [personA, personB]) {
     if (person.affectionSession === session) person.affectionSession = null;
     person.targetBuilding = null;
     person.currentPlan = null;
     if (!person.dead && !person.removed) {
+      person.affectionCooldown = Math.max(person.affectionCooldown || 0, cooldown);
       person.aiState = person.insideBuilding ? "inside" : "wandering";
       person.thinkTimer = 2.5;
       person.needs.rest = clamp((person.needs.rest || 0) + 0.12, 0, 1);
@@ -829,6 +836,11 @@ function updateNPCAffectionSessions(dt) {
   }
   for (const session of sessions) {
     if (!session.active) continue;
+    session.elapsed = (session.elapsed || 0) + dt;
+    if (session.elapsed >= (session.maxElapsed || 75)) {
+      cancelNPCAffectionSession(session, "El encuentro terminó porque tardó demasiado");
+      continue;
+    }
     const { personA, personB, home } = session;
     const invalidPerson = !personA || !personB || personA.dead || personB.dead ||
       personA.removed || personB.removed ||
@@ -1435,6 +1447,11 @@ function updateNPCFamilies(dt) {
     }
     if (!Number.isFinite(home.familyNextAttempt)) {
       home.familyNextAttempt = 18 + Math.random() * 18;
+    }
+    const affectionCooldown = Math.max(parentA.affectionCooldown || 0, parentB.affectionCooldown || 0);
+    if (affectionCooldown > 0) {
+      home.familyNextAttempt = Math.max(home.familyNextAttempt, affectionCooldown);
+      continue;
     }
     if (parentA.affectionSession || parentB.affectionSession) continue;
     home.familyNextAttempt = Math.max(0, home.familyNextAttempt - dt);
@@ -3732,6 +3749,8 @@ function updateNPCs(dt) {
   assignAdultNPCJobs(dt);
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
+    entry.affectionCooldown = Math.max(0, (entry.affectionCooldown || 0) - dt);
+    entry.fireEscapeTimer = Math.max(0, (entry.fireEscapeTimer || 0) - dt);
     const body = entry.body;
     let position = body.getPosition();
     let velocity = body.getLinearVelocity();
@@ -4741,10 +4760,7 @@ function updateNPCs(dt) {
         const near = Math.abs(position.x - candidate.centerX) < candidate.width * 0.5 + 1.1 &&
           position.y < candidate.baseY + 2.8;
         if (near) {
-          entry.walkDirection = position.x >= candidate.centerX ? 1 : -1;
-          entry.aiState = "flee";
-          entry.thinkTimer = 3.2;
-          entry.thought = "Se aleja del incendio";
+          sendNPCAwayFromFire(entry, position);
           break;
         }
       }
@@ -4978,6 +4994,80 @@ function updateFireEffects(dt) {
   }
   fireEmberParticles = fireEmberParticles.filter(ember => ember.age < ember.life);
 }
+function chooseNPCFireEscapeDirection(person, position = null) {
+  if (!person || !person.body) return 1;
+  if ((person.fireEscapeTimer || 0) > 0 &&
+      (person.fireEscapeDirection === -1 || person.fireEscapeDirection === 1)) {
+    return person.fireEscapeDirection;
+  }
+
+  const p = position || person.body.getPosition();
+  const sources = [];
+  const burningGroups = [];
+  for (const group of buildingGroups) {
+    if (!group.structure || group.structure.removed || group.fireLevel <= 0.015) continue;
+    burningGroups.push(group);
+    for (const node of group.structure.nodes || []) {
+      if (!node || node.removed) continue;
+      const intensity = Math.max(node.fireIntensity || 0, node.surfaceFireIntensity || 0);
+      if (intensity <= 0.12 || Math.abs(node.x - p.x) > 12 ||
+          Math.abs(node.y - p.y) > 9) continue;
+      const verticalGap = node.y < p.y - 0.72 ? p.y - 0.72 - node.y :
+        node.y > p.y + 0.72 ? node.y - (p.y + 0.72) : 0;
+      sources.push({ x: node.x, y: node.y, intensity, verticalGap });
+    }
+  }
+
+  const pathRisk = direction => {
+    const endX = p.x + direction * 7.5;
+    const minX = Math.min(p.x, endX);
+    const maxX = Math.max(p.x, endX);
+    let risk = 0;
+    for (const source of sources) {
+      const closestX = clamp(source.x, minX, maxX);
+      const dx = Math.abs(source.x - closestX);
+      const distance = Math.hypot(dx, source.verticalGap);
+      const pathFactor = source.x >= minX && source.x <= maxX ? 1.35 : 0.72;
+      risk += source.intensity * pathFactor / Math.pow(0.5 + distance, 2);
+    }
+    // If both directions are similarly exposed, prefer the nearer exit from
+    // a burning building instead of crossing its footprint.
+    for (const group of burningGroups) {
+      const insideFootprint = p.x >= group.x - 0.3 && p.x <= group.x + group.width + 0.3;
+      if (!insideFootprint) continue;
+      const exitDistance = direction < 0
+        ? p.x - group.x + 0.8
+        : group.x + group.width + 0.8 - p.x;
+      risk += Math.max(0, exitDistance) * 0.018;
+    }
+    return risk;
+  };
+
+  const leftRisk = pathRisk(-1);
+  const rightRisk = pathRisk(1);
+  let direction;
+  if (Math.abs(leftRisk - rightRisk) < 0.0001) {
+    // Desempate estable para evitar que cambie de dirección cada fotograma.
+    direction = person.walkDirection === -1 ? -1 : 1;
+  } else {
+    direction = leftRisk < rightRisk ? -1 : 1;
+  }
+  person.fireEscapeDirection = direction;
+  person.fireEscapeTimer = 1.15;
+  return direction;
+}
+
+function sendNPCAwayFromFire(person, position = null) {
+  if (!person || person.dead || person.removed) return;
+  const p = position || person.body.getPosition();
+  person.walkDirection = chooseNPCFireEscapeDirection(person, p);
+  person.aiState = "flee";
+  person.thinkTimer = Math.max(person.thinkTimer || 0, 3.2);
+  person.mood = "asustado";
+  person.stress = Math.max(person.stress || 0, 0.9);
+  person.thought = "Busca una ruta que se aleje de las llamas";
+}
+
 function updateNPCFireExposure(dt) {
   if (activeWorld !== "city") return;
   const people = entries.filter(entry => entry.kind === "npc" && !entry.dead && !entry.removed);
@@ -5010,10 +5100,7 @@ function updateNPCFireExposure(dt) {
       person.fireExposure = (person.fireExposure || 0) + dt;
       person.mood = "asustado";
       person.stress = Math.max(person.stress || 0, 0.9);
-      person.aiState = "flee";
-      person.walkDirection = p.x <= flameSourceX ? -1 : 1;
-      person.thinkTimer = Math.max(person.thinkTimer || 0, 3.2);
-      person.thought = "Se aleja de las llamas";
+      sendNPCAwayFromFire(person, p);
       if (person.health <= 0) killNPC(person, "quemaduras");
     } else if (nearestFlame < 2.6) {
       person.smokeExposure = (person.smokeExposure || 0) + dt;
