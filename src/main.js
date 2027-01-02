@@ -1550,6 +1550,42 @@ function makeNPCWorker(workplace, job) {
 }
 
 
+function seatNPCInVehicle(person, vehicle, state = "driving", seatIndex = 0) {
+  if (!person || !person.body || !vehicle || vehicle.removed) return false;
+  person.drivingVehicle = vehicle;
+  person.vehicleSeatIndex = seatIndex;
+  person.aiState = state;
+  person.insideBuilding = null;
+  person.targetBuilding = null;
+  person.currentPlan = null;
+  person.socialTarget = null;
+  person.stuckTimer = 0;
+  for (const fixture of person.characterFixtures || []) fixture.setSensor(true);
+  const seatSpacing = vehicle.vehicleType === "firetruck" ? 0.22 : 0;
+  const seatOffset = (seatIndex - 0.5) * seatSpacing;
+  person.body.setTransform(
+    V(vehicle.x + seatOffset, vehicle.laneY + 0.82),
+    vehicle.direction < 0 ? Math.PI : 0
+  );
+  person.body.setLinearVelocity(V(0, 0));
+  person.body.setAngularVelocity(0);
+  return true;
+}
+
+function releaseNPCFromVehicle(person, x = null, y = 0.86) {
+  if (!person || !person.body) return;
+  const vehicle = person.drivingVehicle;
+  const positionX = Number.isFinite(x) ? x :
+    vehicle && Number.isFinite(vehicle.x) ? vehicle.x : person.body.getPosition().x;
+  person.drivingVehicle = null;
+  person.vehicleSeatIndex = null;
+  for (const fixture of person.characterFixtures || []) fixture.setSensor(false);
+  person.body.setTransform(V(positionX, y), 0);
+  person.body.setLinearVelocity(V(0, 0));
+  person.body.setAngularVelocity(0);
+  person.body.setAwake(true);
+}
+
 function createCityVehicle(x, vehicleType, owner = null, options = {}) {
   const isFireTruck = vehicleType === "firetruck";
   const width = isFireTruck ? 3.7 : 2.55;
@@ -1559,7 +1595,7 @@ function createCityVehicle(x, vehicleType, owner = null, options = {}) {
   body.createFixture(new P.Box(width * 0.5, height * 0.5), {
     isSensor: true,
     filterCategoryBits: 0x0008,
-    filterMaskBits: 0xFFFF
+    filterMaskBits: 0x0000
   });
   const vehicle = addEntry(body, {
     kind: "vehicle",
@@ -1585,12 +1621,24 @@ function createCityVehicle(x, vehicleType, owner = null, options = {}) {
     targetNode: null,
     destinationX: x
   });
-  if (owner) owner.vehicle = vehicle;
+  if (owner) {
+    owner.vehicle = vehicle;
+    seatNPCInVehicle(owner, vehicle, "driving", 0);
+    owner.thought = "Conduce por la ciudad";
+  }
   return vehicle;
 }
 
 function updateCityVehicles(dt) {
   if (activeWorld !== "city") return;
+
+  for (const person of entries) {
+    if (person && person.kind === "npc" && person.drivingVehicle &&
+        (person.dead || person.removed || person.drivingVehicle.removed)) {
+      releaseNPCFromVehicle(person);
+      person.aiState = person.dead ? "dead" : "wandering";
+    }
+  }
 
   // Coches civiles recorren la calzada y pertenecen a un vecino adulto.
   for (const vehicle of entries) {
@@ -1611,6 +1659,13 @@ function updateCityVehicles(dt) {
     }
     vehicle.body.setTransform(V(vehicle.x, vehicle.laneY), vehicle.direction < 0 ? Math.PI : 0);
     vehicle.body.setLinearVelocity(V(vehicle.stopTimer > 0 ? 0 : vehicle.direction * vehicle.speed, 0));
+    if (vehicle.owner && !vehicle.owner.dead && !vehicle.owner.removed) {
+      seatNPCInVehicle(vehicle.owner, vehicle, "driving", 0);
+    } else if (vehicle.owner && (vehicle.owner.dead || vehicle.owner.removed)) {
+      vehicle.owner = null;
+      vehicle.state = "parked";
+      vehicle.stopTimer = 999999;
+    }
   }
 
   const truck = entries.find(entry =>
@@ -1630,14 +1685,17 @@ function updateCityVehicles(dt) {
     );
     if (availableCrew.length) {
       truck.crew = availableCrew;
+      truck.driver = availableCrew[0] || null;
       truck.targetGroup = availableCrew[0].fireResponseTarget;
       truck.targetNode = availableCrew[0].fireResponseNode;
       truck.state = "responding";
-      for (const firefighter of truck.crew) {
+      for (let i = 0; i < truck.crew.length; i++) {
+        const firefighter = truck.crew[i];
         firefighter.fireTruck = truck;
-        firefighter.insideBuilding = null;
-        firefighter.aiState = "riding-firetruck";
-        firefighter.thought = "Viaja en el camión para atender el incendio";
+        seatNPCInVehicle(firefighter, truck, "riding-firetruck", i);
+        firefighter.thought = i === 0
+          ? "Conduce el camión hacia el incendio"
+          : "Viaja en el camión para atender el incendio";
       }
     }
   }
@@ -1690,15 +1748,17 @@ function updateCityVehicles(dt) {
         firefighter.fireTruck = null;
         firefighter.fireResponseTarget = null;
         firefighter.fireResponseNode = null;
+        releaseNPCFromVehicle(
+          firefighter,
+          fireStation.centerX + (i - (truck.crew.length - 1) * 0.5) * 0.32,
+          0.86
+        );
         firefighter.insideBuilding = fireStation;
         firefighter.aiState = "working";
         firefighter.thought = "Regresa a la estación de bomberos";
-        firefighter.body.setTransform(
-          V(fireStation.centerX + (i - (truck.crew.length - 1) * 0.5) * 0.32, 0.86), 0
-        );
-        firefighter.body.setLinearVelocity(V(0, 0));
       }
       truck.crew = [];
+      truck.driver = null;
     }
   }
 
@@ -1707,6 +1767,12 @@ function updateCityVehicles(dt) {
     truck.state === "responding" || truck.state === "returning"
       ? truck.direction * truck.speed : 0, 0
   ));
+  for (let i = 0; i < (truck.crew || []).length; i++) {
+    const firefighter = truck.crew[i];
+    if (firefighter && !firefighter.dead && !firefighter.removed) {
+      seatNPCInVehicle(firefighter, truck, "riding-firetruck", i);
+    }
+  }
 }
 
 function createCemeterySite() {
@@ -2589,7 +2655,7 @@ function drawWater(time) {
 
 function drawEntry(entry) {
   if (entry.removed || entry.softBody || entry.buried ||
-      (entry.kind === "npc" && entry.aiState === "riding-firetruck")) return;
+      (entry.kind === "npc" && entry.drivingVehicle)) return;
   const p = entry.body.getPosition();
   const screen = worldToScreen(p.x, p.y);
   const angle = entry.body.getAngle();
@@ -2739,6 +2805,27 @@ function drawEntry(entry) {
       ctx.closePath(); ctx.fill();
       ctx.fillStyle = "#f6e6b7";
       ctx.fillRect(w * 0.43, -h * 0.02, w * 0.045, h * 0.08);
+      const driver = entry.owner;
+      if (driver && !driver.dead && !driver.removed) {
+        ctx.fillStyle = "#e8b985";
+        ctx.beginPath();
+        ctx.arc(w * 0.08, -h * 0.255, Math.max(2, h * 0.105), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = driver.job === "Policía" ? "#263e70" : "#354b5e";
+        ctx.fillRect(w * 0.015, -h * 0.18, w * 0.16, h * 0.09);
+      }
+    }
+    if (isTruck) {
+      const crew = (entry.crew || []).filter(person => person && !person.dead && !person.removed);
+      for (let i = 0; i < Math.min(2, crew.length); i++) {
+        const seatX = i === 0 ? -w * 0.105 : w * 0.065;
+        ctx.fillStyle = "#e8b985";
+        ctx.beginPath();
+        ctx.arc(seatX, -h * 0.275, Math.max(2.5, h * 0.105), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#263e70";
+        ctx.fillRect(seatX - w * 0.035, -h * 0.19, w * 0.07, h * 0.075);
+      }
     }
   } else if (entry.kind === "npc") {
     const bodyColor = entry.dead ? "#4b555a" :
@@ -2947,7 +3034,7 @@ function drawNPCNames() {
   ctx.textBaseline = "middle";
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.buried ||
-        entry.aiState === "riding-firetruck") continue;
+        entry.drivingVehicle) continue;
     const position = entry.body.getPosition();
     const point = worldToScreen(position.x, position.y + 1.02);
     const genderMark = entry.gender === "femenino" ? "♀ " : "♂ ";
@@ -3863,7 +3950,7 @@ function assignAdultNPCJobs(dt) {
     !person.temporaryVisitor &&
     (!person.foreignResident || person.insideBuilding === person.home) &&
     !person.isChild && (person.ageYears || 0) >= 18 &&
-    !person.job && !person.workplace && !person.jobApplication
+    !person.drivingVehicle && !person.job && !person.workplace && !person.jobApplication
   );
 
   const policeStaff = policeStation
@@ -4050,6 +4137,11 @@ function updateNPCs(dt) {
   assignAdultNPCJobs(dt);
   for (const entry of entries) {
     if (entry.kind !== "npc" || entry.removed || entry.dead) continue;
+    if (entry.drivingVehicle && !entry.drivingVehicle.removed) continue;
+    if (entry.drivingVehicle && entry.drivingVehicle.removed) {
+      releaseNPCFromVehicle(entry);
+      entry.aiState = "wandering";
+    }
     entry.affectionCooldown = Math.max(0, (entry.affectionCooldown || 0) - dt);
     entry.fireEscapeTimer = Math.max(0, (entry.fireEscapeTimer || 0) - dt);
     const body = entry.body;
