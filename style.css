@@ -65,3 +65,9 @@
   .footer{height:26px;padding:0 8px;font-size:6px;letter-spacing:.3px}
   #toast{bottom:31px;max-width:calc(100vw - 24px);text-align:center}
 }
+
+.speed-controls{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:0 4px}
+.speed-button{min-width:0;padding:8px 2px;border:1px solid var(--line);border-radius:6px;background:#1a2938;color:#b7c6d4;font-size:11px;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.speed-button:hover{border-color:#4386a1;color:#fff}
+.speed-button.active{background:#164052;border-color:#3aa4c4;color:#fff;box-shadow:0 0 0 1px #3aa4c455}
+.speed-button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
