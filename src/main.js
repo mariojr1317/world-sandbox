@@ -1661,8 +1661,8 @@ function updateCityVehicles(dt) {
       truck.state = "returning";
     } else {
       const targetX = node.x < group.centerX
-        ? group.x - group.width * 0.5 - truck.width * 0.55
-        : group.x + group.width * 0.5 + truck.width * 0.55;
+        ? group.x - truck.width * 0.55
+        : group.x + group.width + truck.width * 0.55;
       truck.destinationX = targetX;
       const dx = targetX - truck.x;
       if (Math.abs(dx) > 0.72) {
