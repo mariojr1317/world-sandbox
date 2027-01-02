@@ -699,7 +699,7 @@ function areNPCsPhysicallyTogether(personA, personB, maxDistance = 2.8) {
   return Math.hypot(a.x - b.x, a.y - b.y) <= maxDistance;
 }
 
-function beginNPCAffectionSession(personA, personB, kind = "family", homeOverride = null) {
+function beginNPCAffectionSession(personA, personB, kind = "family", homeOverride = null, allowTravel = false) {
   // Los encuentros privados de parejas adultas se reservan para la noche.
   if (!isWorldNight()) return false;
   if (!personA || !personB || personA === personB ||
@@ -711,7 +711,7 @@ function beginNPCAffectionSession(personA, personB, kind = "family", homeOverrid
       (personA.affectionCooldown || 0) > 0 || (personB.affectionCooldown || 0) > 0 ||
       personA.aiState === "evacuating" || personB.aiState === "evacuating" ||
       personA.aiState === "flee" || personB.aiState === "flee" ||
-      !areNPCsPhysicallyTogether(personA, personB, kind === "family" ? 3.6 : 2.8)) return false;
+      (!allowTravel && !areNPCsPhysicallyTogether(personA, personB, kind === "family" ? 3.6 : 2.8))) return false;
 
   let home = homeOverride;
   if (kind === "family") {
@@ -750,7 +750,7 @@ function beginNPCAffectionSession(personA, personB, kind = "family", homeOverrid
     personB,
     duration: 9 + Math.random() * 4,
     elapsed: 0,
-    maxElapsed: 75,
+    maxElapsed: allowTravel ? 240 : 75,
     stillTimer: 0,
     heartTime: 0
   };
@@ -782,6 +782,8 @@ function triggerRandomNPCAdventure() {
     return false;
   }
 
+  // Puede escoger NPC de cualquier punto de la ciudad: ambos viajarán
+  // al mismo hogar disponible antes de que el encuentro pueda completarse.
   const eligible = entries.filter(person =>
     person && person.kind === "npc" &&
     !person.dead && !person.removed && !person.isChild &&
@@ -803,13 +805,13 @@ function triggerRandomNPCAdventure() {
       const personA = eligible[i];
       const personB = eligible[j];
       if (personA.gender === personB.gender ||
-          (personA.partner === personB && personB.partner === personA) ||
-          !areNPCsPhysicallyTogether(personA, personB, 2.8)) continue;
+          (personA.partner === personB && personB.partner === personA)) continue;
       pairs.push([personA, personB]);
     }
   }
 
-  // Baraja los pares para que la selección sea realmente aleatoria.
+  // Baraja todos los pares elegibles para elegir dos NPC al azar,
+  // sin exigir que estén cerca ni en el mismo edificio.
   for (let i = pairs.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [pairs[i], pairs[j]] = [pairs[j], pairs[i]];
@@ -817,13 +819,13 @@ function triggerRandomNPCAdventure() {
 
   let chosenPair = null;
   for (const pair of pairs) {
-    if (beginNPCAffectionSession(pair[0], pair[1], "affair")) {
+    if (beginNPCAffectionSession(pair[0], pair[1], "affair", null, true)) {
       chosenPair = pair;
       break;
     }
   }
   if (!chosenPair) {
-    toast("Serius · no hay dos NPC adultos de sexos distintos cerca y disponibles");
+    toast("Serius · no hay dos NPC adultos disponibles de sexos distintos");
     return false;
   }
 
@@ -833,7 +835,7 @@ function triggerRandomNPCAdventure() {
     person.memory.unshift({
       key: "serius-affair:" + other.name + ":" + Math.floor(Date.now()),
       type: "personal",
-      detail: "Tuvo una aventura con " + other.name + ".",
+      detail: "Va a reunirse en privado con " + other.name + ".",
       x: person.body.getPosition().x,
       y: person.body.getPosition().y,
       priority: 1, confidence: 1, age: 0, ttl: 180
@@ -852,10 +854,11 @@ function triggerRandomNPCAdventure() {
     person.mood = "nervioso";
     person.moodTimer = 16;
     person.stress = clamp((person.stress || 0) + 0.2, 0, 1);
-    person.thought = "Está pasando un momento privado con " + other.name;
+    person.thought = "Se dirige a reunirse con " + other.name;
   }
 
-  toast("Serius · aventura iniciada entre " + personA.name + " y " + personB.name);
+  toast("Serius · " + personA.name + " y " + personB.name +
+    " van hacia el mismo lugar");
   return true;
 }
 
