@@ -151,8 +151,14 @@
           <div class="sea-readout"><span>Agua a bordo</span><b id="flood-readout">0%</b></div>
           <p class="hint">Selecciona una herramienta y haz clic en un barco o en el agua. Las vías de agua llenan compartimentos; el bombeo reduce el agua acumulada.</p>
         </section>
-        <label class="setting-label" for="speed">Velocidad <output id="speed-value">1.0×</output></label>
-        <input id="speed" type="range" min="0" max="2.5" step="0.25" value="1">
+        <div class="setting-label"><span>Velocidad de simulación</span><output id="speed-value">x1</output></div>
+        <div class="speed-controls" role="group" aria-label="Velocidad de la simulación">
+          <button class="speed-button active" type="button" data-speed="1" aria-pressed="true">x1</button>
+          <button class="speed-button" type="button" data-speed="2" aria-pressed="false">x2</button>
+          <button class="speed-button" type="button" data-speed="3" aria-pressed="false">x3</button>
+          <button class="speed-button" type="button" data-speed="4" aria-pressed="false">x4</button>
+          <button class="speed-button" type="button" data-speed="5" aria-pressed="false">x5</button>
+        </div>
         <p class="hint">Arrastra un objeto dinámico y suéltalo para impulsarlo. Arrastra el fondo para mover la cámara. Usa la rueda para zoom.</p>
       </aside>
 
