@@ -1615,7 +1615,9 @@ function createCityVehicle(x, vehicleType, owner = null, options = {}) {
     direction: options.direction || (Math.random() < 0.5 ? -1 : 1),
     speed: isFireTruck ? 5.1 : 1.45 + Math.random() * 0.8,
     stopTimer: isFireTruck ? 0 : Math.random() * 2.5,
-    state: isFireTruck ? "stationed" : "cruising",
+    driveTimer: isFireTruck ? 0 : 14 + Math.random() * 18,
+    parkTimer: 0,
+    state: isFireTruck ? "stationed" : "driving",
     crew: [],
     targetGroup: null,
     targetNode: null,
@@ -1640,31 +1642,75 @@ function updateCityVehicles(dt) {
     }
   }
 
-  // Coches civiles recorren la calzada y pertenecen a un vecino adulto.
+  // Los coches alternan recorridos con periodos de estacionamiento.
+  // El conductor baja al aparcar y solo vuelve a subir si está cerca y libre.
   for (const vehicle of entries) {
     if (!vehicle || vehicle.kind !== "vehicle" ||
         vehicle.vehicleType === "firetruck" || vehicle.removed) continue;
-    vehicle.stopTimer = Math.max(0, (vehicle.stopTimer || 0) - dt);
-    if (vehicle.stopTimer <= 0) {
-      vehicle.x += vehicle.direction * vehicle.speed * dt;
-      if (vehicle.x >= vehicle.routeMax) {
-        vehicle.x = vehicle.routeMax;
-        vehicle.direction = -1;
-        vehicle.stopTimer = 0.8 + Math.random() * 1.8;
-      } else if (vehicle.x <= vehicle.routeMin) {
-        vehicle.x = vehicle.routeMin;
-        vehicle.direction = 1;
-        vehicle.stopTimer = 0.8 + Math.random() * 1.8;
+
+    const owner = vehicle.owner;
+    if (!owner || owner.dead || owner.removed) {
+      if (owner && owner.drivingVehicle === vehicle) {
+        releaseNPCFromVehicle(owner);
+        owner.aiState = owner.dead ? "dead" : "wandering";
       }
-    }
-    vehicle.body.setTransform(V(vehicle.x, vehicle.laneY), vehicle.direction < 0 ? Math.PI : 0);
-    vehicle.body.setLinearVelocity(V(vehicle.stopTimer > 0 ? 0 : vehicle.direction * vehicle.speed, 0));
-    if (vehicle.owner && !vehicle.owner.dead && !vehicle.owner.removed) {
-      seatNPCInVehicle(vehicle.owner, vehicle, "driving", 0);
-    } else if (vehicle.owner && (vehicle.owner.dead || vehicle.owner.removed)) {
       vehicle.owner = null;
       vehicle.state = "parked";
-      vehicle.stopTimer = 999999;
+      vehicle.body.setLinearVelocity(V(0, 0));
+      vehicle.body.setTransform(V(vehicle.x, vehicle.laneY), vehicle.direction < 0 ? Math.PI : 0);
+      continue;
+    }
+
+    if (vehicle.state === "driving") {
+      vehicle.driveTimer = Math.max(0, (vehicle.driveTimer || 0) - dt);
+      vehicle.stopTimer = Math.max(0, (vehicle.stopTimer || 0) - dt);
+      if (vehicle.stopTimer <= 0) {
+        vehicle.x += vehicle.direction * vehicle.speed * dt;
+        if (vehicle.x >= vehicle.routeMax) {
+          vehicle.x = vehicle.routeMax;
+          vehicle.direction = -1;
+          vehicle.stopTimer = 0.8 + Math.random() * 1.8;
+        } else if (vehicle.x <= vehicle.routeMin) {
+          vehicle.x = vehicle.routeMin;
+          vehicle.direction = 1;
+          vehicle.stopTimer = 0.8 + Math.random() * 1.8;
+        }
+      }
+      if (vehicle.driveTimer <= 0) {
+        vehicle.state = "parked";
+        vehicle.parkTimer = 10 + Math.random() * 20;
+        vehicle.stopTimer = 0;
+        if (owner.drivingVehicle === vehicle) {
+          const exitX = vehicle.x + vehicle.direction * (vehicle.width * 0.5 + 0.5);
+          releaseNPCFromVehicle(owner, exitX, 0.86);
+          owner.aiState = "wandering";
+          owner.thought = "Estaciona el coche y continúa a pie";
+        }
+      } else if (owner.drivingVehicle !== vehicle &&
+          !owner.insideBuilding && owner.aiState === "wandering" &&
+          Math.abs(owner.body.getPosition().x - vehicle.x) < 4.2) {
+        seatNPCInVehicle(owner, vehicle, "driving", 0);
+      }
+    } else {
+      vehicle.parkTimer = Math.max(0, (vehicle.parkTimer || 0) - dt);
+      if (vehicle.parkTimer <= 0 && !owner.drivingVehicle &&
+          !owner.insideBuilding && owner.aiState === "wandering" &&
+          Math.abs(owner.body.getPosition().x - vehicle.x) < 4.2) {
+        vehicle.state = "driving";
+        vehicle.driveTimer = 12 + Math.random() * 20;
+        vehicle.direction = owner.body.getPosition().x <= vehicle.x ? -1 : 1;
+        seatNPCInVehicle(owner, vehicle, "driving", 0);
+        owner.thought = "Vuelve a conducir su coche";
+      }
+    }
+
+    vehicle.body.setTransform(V(vehicle.x, vehicle.laneY), vehicle.direction < 0 ? Math.PI : 0);
+    vehicle.body.setLinearVelocity(V(
+      vehicle.state === "driving" && vehicle.stopTimer <= 0
+        ? vehicle.direction * vehicle.speed : 0, 0
+    ));
+    if (owner.drivingVehicle === vehicle) {
+      seatNPCInVehicle(owner, vehicle, "driving", 0);
     }
   }
 
