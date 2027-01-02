@@ -74,6 +74,9 @@ let viewHeight = 0;
 let dpr = 1;
 let pointerState = null;
 const touchPoints = new Map();
+let typedCodeBuffer = "";
+let cameraEventTracking = false;
+let trackedCameraSession = null;
 
 function getWorldHour() {
   return (worldClock / WORLD_HOUR_SECONDS) % 24;
@@ -5955,6 +5958,7 @@ function frame(time) {
     const count = document.querySelector("#matter-count");
     if (count) count.textContent = softMatter.bodies.reduce((sum, body) => sum + body.nodes.length, 0) + " / " + softMatter.bodies.reduce((sum, body) => sum + body.springs.length, 0);
   }
+  updateCameraEventTracking(dt);
   draw(simulationVisualTime);
 }
 
@@ -6166,11 +6170,85 @@ function isCameraKeyBlocked(target) {
     ["input", "textarea", "select", "button"].includes(tag);
 }
 
+function findActiveAdultCameraMeeting() {
+  const sessions = new Set();
+  for (const person of entries) {
+    const session = person && person.kind === "npc" ? person.affectionSession : null;
+    if (!session || !session.active || sessions.has(session)) continue;
+    sessions.add(session);
+  }
+  const validSessions = [...sessions].filter(session =>
+    session.home && session.home.structure && !session.home.structure.removed &&
+    session.personA && session.personB &&
+    !session.personA.dead && !session.personB.dead &&
+    !session.personA.removed && !session.personB.removed &&
+    !session.personA.isChild && !session.personB.isChild &&
+    (session.personA.ageYears || 0) >= 18 &&
+    (session.personB.ageYears || 0) >= 18
+  );
+  // Las aventuras tienen prioridad; después se buscan encuentros de pareja.
+  return validSessions.find(session => session.kind === "affair") ||
+    validSessions.find(session => session.kind === "family") || null;
+}
+
+function setCameraEventTracking(enabled) {
+  cameraEventTracking = !!enabled;
+  trackedCameraSession = null;
+  if (cameraEventTracking) {
+    const session = activeWorld === "city" ? findActiveAdultCameraMeeting() : null;
+    if (session) {
+      trackedCameraSession = session;
+      toast(session.kind === "affair"
+        ? "CRAzy · siguiendo una aventura adulta"
+        : "Crazy · siguiendo un encuentro privado de pareja");
+    } else {
+      toast(activeWorld === "city"
+        ? "Crazy activado · esperando una aventura o encuentro privado adulto"
+        : "Crazy activado · cambia a la ciudad para seguir encuentros adultos");
+    }
+  } else {
+    toast("Seguimiento automático de cámara desactivado");
+  }
+}
+
+function updateCameraEventTracking(dt) {
+  if (!cameraEventTracking || activeWorld !== "city") return;
+  const session = findActiveAdultCameraMeeting();
+  if (!session) {
+    trackedCameraSession = null;
+    return;
+  }
+  trackedCameraSession = session;
+  const home = session.home;
+  const targetX = home.centerX;
+  const targetY = (home.baseY || 0) + Math.min(home.height * 0.48, 2.5);
+  const targetScale = clamp(Math.min(
+    viewWidth / Math.max(8, home.width + 5),
+    viewHeight / Math.max(7, home.height + 5)
+  ), 18, 42);
+  const blend = 1 - Math.exp(-Math.max(0, dt) * 7.5);
+  view.x += (targetX - view.x) * blend;
+  view.y += (targetY - view.y) * blend;
+  view.scale += (targetScale - view.scale) * blend;
+}
+
 window.addEventListener("keydown", event => {
   if (isCameraKeyBlocked(event.target)) return;
 
   const key = event.key;
   const code = event.code;
+  if (!event.repeat && /^[a-z]$/i.test(key)) {
+    typedCodeBuffer = (typedCodeBuffer + key.toLowerCase()).slice(-5);
+    if (typedCodeBuffer === "crazy") {
+      setCameraEventTracking(true);
+      typedCodeBuffer = "";
+    } else if (typedCodeBuffer === "clear") {
+      setCameraEventTracking(false);
+      typedCodeBuffer = "";
+    }
+  } else if (!/^[a-z]$/i.test(key)) {
+    typedCodeBuffer = "";
+  }
   if (key === "ArrowLeft" || key === "ArrowRight" ||
       key === "ArrowUp" || key === "ArrowDown") {
     cameraKeys.add(key);
