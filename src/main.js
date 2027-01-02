@@ -809,6 +809,25 @@ function completeNPCAffectionSession(session) {
     toast("La familia ya alcanzó el límite de miembros");
   }
 
+  // Un encuentro de pareja adulta completado refuerza su vínculo.
+  // Las aventuras no aumentan la relación oficial con la pareja engañada.
+  if (session.kind === "family" &&
+      personA.partner === personB && personB.partner === personA) {
+    const relationship = personA.relationship || personB.relationship;
+    if (relationship) {
+      relationship.bond = clamp((relationship.bond || 0.6) + 0.11, 0, 1);
+      relationship.tension = clamp((relationship.tension || 0) - 0.09, 0, 1);
+      relationship.disagreements = Math.max(0, (relationship.disagreements || 0) - 1);
+      personA.mood = personB.mood = "feliz";
+      personA.moodTimer = personB.moodTimer = 12;
+      personA.thought = "Siente que su relación con " + personB.name + " se ha fortalecido";
+      personB.thought = "Siente que su relación con " + personA.name + " se ha fortalecido";
+      personA.speech = "Me siento más unido/a a " + personB.name + ".";
+      personB.speech = "Me siento más unido/a a " + personA.name + ".";
+      personA.speechTimer = personB.speechTimer = 3.8;
+    }
+  }
+
   session.active = false;
   const cooldown = session.kind === "family" ? 220 + Math.random() * 110 : 180 + Math.random() * 90;
   if (session.kind === "family") home.familyNextAttempt = cooldown;
@@ -973,6 +992,46 @@ function endAdultNPCPartnership(personA, personB, reason = "desacuerdo") {
   toast(personA.name + " y " + personB.name + " se separaron por desacuerdos");
 }
 
+function registerNPCInfidelityDiscovery(unfaithfulPerson, betrayedPartner, affairPartner, relationship) {
+  if (!unfaithfulPerson || !betrayedPartner || !relationship ||
+      relationship.infidelityDiscovered) return;
+
+  relationship.infidelityDiscovered = true;
+  relationship.tension = clamp((relationship.tension || 0) + 0.32, 0, 1);
+  relationship.bond = clamp((relationship.bond || 0.6) - 0.16, 0, 1);
+  relationship.disagreements = (relationship.disagreements || 0) + 2;
+  relationship.conflictTimer = Math.min(relationship.conflictTimer || 18, 18);
+
+  betrayedPartner.memory = betrayedPartner.memory || [];
+  betrayedPartner.memory.unshift({
+    key: "infidelity-discovered:" + unfaithfulPerson.name + ":" + Math.floor(Date.now()),
+    type: "personal",
+    detail: "Descubrió que su pareja " + unfaithfulPerson.name +
+      " le fue infiel con " + (affairPartner && affairPartner.name || "otra persona") + ".",
+    x: betrayedPartner.body.getPosition().x,
+    y: betrayedPartner.body.getPosition().y,
+    priority: 1, confidence: 1, age: 0, ttl: 240
+  });
+  betrayedPartner.memory = betrayedPartner.memory.slice(0, 18);
+  betrayedPartner.mood = "molesto";
+  betrayedPartner.moodTimer = 24;
+  betrayedPartner.stress = clamp((betrayedPartner.stress || 0) + 0.42, 0, 1);
+  betrayedPartner.thought = "Está enfadado/a porque descubrió la infidelidad de " +
+    unfaithfulPerson.name;
+  betrayedPartner.speech = "Me has engañado. Estoy muy enfadado/a contigo.";
+  betrayedPartner.speechTimer = 5;
+  betrayedPartner.socialTarget = null;
+
+  unfaithfulPerson.mood = "nervioso";
+  unfaithfulPerson.moodTimer = 18;
+  unfaithfulPerson.stress = clamp((unfaithfulPerson.stress || 0) + 0.24, 0, 1);
+  unfaithfulPerson.thought = "Sabe que " + betrayedPartner.name + " descubrió la infidelidad";
+  unfaithfulPerson.speech = "No sé cómo voy a arreglar esto.";
+  unfaithfulPerson.speechTimer = 4.5;
+
+  toast(betrayedPartner.name + " descubrió la infidelidad de " + unfaithfulPerson.name);
+}
+
 function updateNPCRelationshipDynamics(dt) {
   const livingPeople = entries.filter(person =>
     person.kind === "npc" && !person.dead && !person.removed
@@ -1073,15 +1132,13 @@ function updateNPCRelationshipDynamics(dt) {
         person.memory = person.memory.slice(0, 18);
         partner.memory = partner.memory.slice(0, 18);
         person.mood = "nervioso";
-        partner.mood = "triste";
-        person.moodTimer = partner.moodTimer = 16;
+        person.moodTimer = 16;
         person.stress = clamp((person.stress || 0) + 0.2, 0, 1);
-        partner.stress = clamp((partner.stress || 0) + 0.34, 0, 1);
         person.thought = "Está ocultando lo que pasó con " + affairPartner.name;
-        partner.thought = "Siente que " + person.name + " le oculta algo";
         person.speech = "No sé si debería contar lo que pasó.";
-        partner.speech = "Algo no va bien en nuestra relación.";
-        person.speechTimer = partner.speechTimer = 4.5;
+        person.speechTimer = 4.5;
+        // La pareja engañada descubre el hecho en el momento en que se registra.
+        registerNPCInfidelityDiscovery(person, partner, affairPartner, relationship);
         const meetingStarted = beginNPCAffectionSession(person, affairPartner, "affair");
         toast(meetingStarted
           ? person.name + " se escapa para ver a " + affairPartner.name
