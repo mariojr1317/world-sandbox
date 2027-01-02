@@ -690,6 +690,15 @@ function formAdultNPCPartnership(personA, personB) {
   return true;
 }
 
+function areNPCsPhysicallyTogether(personA, personB, maxDistance = 2.8) {
+  if (!personA || !personB || !personA.body || !personB.body ||
+      personA.drivingVehicle || personB.drivingVehicle ||
+      personA.insideBuilding !== personB.insideBuilding) return false;
+  const a = personA.body.getPosition();
+  const b = personB.body.getPosition();
+  return Math.hypot(a.x - b.x, a.y - b.y) <= maxDistance;
+}
+
 function beginNPCAffectionSession(personA, personB, kind = "family", homeOverride = null) {
   // Los encuentros privados de parejas adultas se reservan para la noche.
   if (!isWorldNight()) return false;
@@ -701,13 +710,15 @@ function beginNPCAffectionSession(personA, personB, kind = "family", homeOverrid
       personA.affectionSession || personB.affectionSession ||
       (personA.affectionCooldown || 0) > 0 || (personB.affectionCooldown || 0) > 0 ||
       personA.aiState === "evacuating" || personB.aiState === "evacuating" ||
-      personA.aiState === "flee" || personB.aiState === "flee") return false;
+      personA.aiState === "flee" || personB.aiState === "flee" ||
+      !areNPCsPhysicallyTogether(personA, personB, kind === "family" ? 3.6 : 2.8)) return false;
 
   let home = homeOverride;
   if (kind === "family") {
     if (personA.partner !== personB || personB.partner !== personA) return false;
     if (!home || !home.structure || home.structure.removed ||
-        home.fireLevel > 0.015) return false;
+        home.fireLevel > 0.015 ||
+        personA.insideBuilding !== home || personB.insideBuilding !== home) return false;
   } else {
     // Para una aventura se elige otra vivienda vacía, evitando que el encuentro
     // tenga que ocurrir en la casa que comparten con sus parejas habituales.
@@ -1136,40 +1147,39 @@ function updateNPCRelationshipDynamics(dt) {
             candidate.dead || candidate.removed ||
             !candidate.gender || candidate.gender === person.gender ||
             (candidate.griefTimer || 0) > 0 || candidate.affectionSession) return false;
-        const p = candidate.body.getPosition();
-        return Math.hypot(p.x - a.x, p.y - a.y) < 8;
+        return areNPCsPhysicallyTogether(person, candidate, 2.8);
       });
       if (affairCandidates.length && Math.random() < 0.32) {
         const affairPartner = affairCandidates[Math.floor(Math.random() * affairCandidates.length)];
-        relationship.affairOccurred = true;
-        relationship.affairWith = affairPartner.name;
-        const memoryDetail = "Tuvo una aventura con " + affairPartner.name +
-          " mientras seguía en una relación con " + partner.name + ".";
-        person.memory.unshift({
-          key: "affair:" + affairPartner.name + ":" + Math.floor(Date.now()),
-          type: "personal", detail: memoryDetail,
-          x: a.x, y: a.y, priority: 1, confidence: 1, age: 0, ttl: 180
-        });
-        partner.memory.unshift({
-          key: "betrayal:" + person.name + ":" + Math.floor(Date.now()),
-          type: "personal",
-          detail: person.name + " le fue infiel con " + affairPartner.name + ".",
-          x: b.x, y: b.y, priority: 1, confidence: 1, age: 0, ttl: 180
-        });
-        person.memory = person.memory.slice(0, 18);
-        partner.memory = partner.memory.slice(0, 18);
-        person.mood = "nervioso";
-        person.moodTimer = 16;
-        person.stress = clamp((person.stress || 0) + 0.2, 0, 1);
-        person.thought = "Está ocultando lo que pasó con " + affairPartner.name;
-        person.speech = "No sé si debería contar lo que pasó.";
-        person.speechTimer = 4.5;
-        // La pareja engañada descubre el hecho en el momento en que se registra.
-        registerNPCInfidelityDiscovery(person, partner, affairPartner, relationship);
         const meetingStarted = beginNPCAffectionSession(person, affairPartner, "affair");
-        toast(meetingStarted
-          ? person.name + " se escapa para ver a " + affairPartner.name
-          : person.name + " fue infiel con " + affairPartner.name);
+        if (meetingStarted) {
+          relationship.affairOccurred = true;
+          relationship.affairWith = affairPartner.name;
+          const memoryDetail = "Tuvo una aventura con " + affairPartner.name +
+            " mientras seguía en una relación con " + partner.name + ".";
+          person.memory.unshift({
+            key: "affair:" + affairPartner.name + ":" + Math.floor(Date.now()),
+            type: "personal", detail: memoryDetail,
+            x: a.x, y: a.y, priority: 1, confidence: 1, age: 0, ttl: 180
+          });
+          partner.memory.unshift({
+            key: "betrayal:" + person.name + ":" + Math.floor(Date.now()),
+            type: "personal",
+            detail: person.name + " le fue infiel con " + affairPartner.name + ".",
+            x: b.x, y: b.y, priority: 1, confidence: 1, age: 0, ttl: 180
+          });
+          person.memory = person.memory.slice(0, 18);
+          partner.memory = partner.memory.slice(0, 18);
+          person.mood = "nervioso";
+          person.moodTimer = 16;
+          person.stress = clamp((person.stress || 0) + 0.2, 0, 1);
+          person.thought = "Está ocultando lo que pasó con " + affairPartner.name;
+          person.speech = "No sé si debería contar lo que pasó.";
+          person.speechTimer = 4.5;
+          // La pareja engañada descubre la infidelidad al registrarse la aventura.
+          registerNPCInfidelityDiscovery(person, partner, affairPartner, relationship);
+          toast(person.name + " se escapa para ver a " + affairPartner.name);
+        }
       }
     }
 
@@ -1589,6 +1599,14 @@ function updateNPCFamilies(dt) {
     const relationship = parentA.relationship || parentB.relationship;
     const relationshipIsStable = !relationship ||
       ((relationship.bond || 0) >= 0.42 && (relationship.tension || 0) < 0.62);
+    const parentsTogetherAtHome =
+      parentA.insideBuilding === home && parentB.insideBuilding === home &&
+      areNPCsPhysicallyTogether(parentA, parentB, 3.6);
+    if (!parentsTogetherAtHome) {
+      // Espera a que ambos estén realmente dentro y cerca antes de iniciar el momento.
+      home.familyNextAttempt = 6 + Math.random() * 6;
+      continue;
+    }
     if (relationshipIsStable &&
         beginNPCAffectionSession(parentA, parentB, "family", home)) {
       home.familyNextAttempt = 82 + Math.random() * 36;
@@ -6180,6 +6198,8 @@ function findActiveAdultCameraMeeting() {
   const validSessions = [...sessions].filter(session =>
     session.home && session.home.structure && !session.home.structure.removed &&
     session.personA && session.personB &&
+    session.personA.insideBuilding === session.home &&
+    session.personB.insideBuilding === session.home &&
     !session.personA.dead && !session.personB.dead &&
     !session.personA.removed && !session.personB.removed &&
     !session.personA.isChild && !session.personB.isChild &&
