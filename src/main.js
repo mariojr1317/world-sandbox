@@ -33,6 +33,10 @@ let cityRandomBuildingCount = 2;
 let generatedRandomBuildingCount = 0;
 let paused = false;
 let speed = 1;
+// Un día completo dura 240 segundos simulados: 120 de luz y 120 de noche.
+let worldClock = 8 * 10;
+const WORLD_DAY_SECONDS = 240;
+const WORLD_HOUR_SECONDS = WORLD_DAY_SECONDS / 24;
 let lastFrame = 0;
 let accumulator = 0;
 let selected = null;
@@ -68,6 +72,22 @@ let viewHeight = 0;
 let dpr = 1;
 let pointerState = null;
 const touchPoints = new Map();
+
+function getWorldHour() {
+  return (worldClock / WORLD_HOUR_SECONDS) % 24;
+}
+function isWorldNight() {
+  const hour = getWorldHour();
+  return hour >= 18 || hour < 6;
+}
+function getWorldTimeLabel() {
+  const hour = Math.floor(getWorldHour());
+  const minute = Math.floor((getWorldClockMinuteFraction()) * 60);
+  return String(hour).padStart(2, "0") + ":" + String(minute).padStart(2, "0");
+}
+function getWorldClockMinuteFraction() {
+  return (worldClock / WORLD_HOUR_SECONDS) % 1;
+}
 
 const V = (x, y) => P.Vec2(x, y);
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -666,6 +686,8 @@ function formAdultNPCPartnership(personA, personB) {
 }
 
 function beginNPCAffectionSession(personA, personB, kind = "family", homeOverride = null) {
+  // Los encuentros privados de parejas adultas se reservan para la noche.
+  if (!isWorldNight()) return false;
   if (!personA || !personB || personA === personB ||
       personA.dead || personB.dead || personA.removed || personB.removed ||
       personA.isChild || personB.isChild ||
@@ -1099,7 +1121,7 @@ function updateNPCRelationshipDynamics(dt) {
 
     // Una relación muy deteriorada puede provocar una infidelidad.
     // Solo ocurre una vez por relación para evitar eventos repetitivos.
-    if (!relationship.affairOccurred && relationship.tension >= 0.68 &&
+    if (isWorldNight() && !relationship.affairOccurred && relationship.tension >= 0.68 &&
         relationship.bond <= 0.3 && relationship.disagreements >= 3 &&
         relationship.duration > 55) {
       const affairCandidates = livingPeople.filter(candidate => {
@@ -1455,6 +1477,41 @@ function updateNPCArrivals(dt) {
   immigrant.thinkTimer = 1;
   immigrant.thought = "Acaba de llegar desde " + originCountry;
   toast(immigrant.name + " llegó desde " + originCountry + " para vivir en la ciudad");
+}
+
+function updateNPCDailySchedule(dt) {
+  if (activeWorld !== "city") return;
+  const night = isWorldNight();
+  for (const person of entries) {
+    if (!person || person.kind !== "npc" || person.dead || person.removed ||
+        person.temporaryVisitor || person.isChild || (person.ageYears || 0) < 18 ||
+        !person.job || !person.workplace || !person.workplace.structure ||
+        person.workplace.structure.removed || person.drivingVehicle ||
+        person.aiState === "evacuating" || person.aiState === "flee" ||
+        person.aiState === "repairing" || person.affectionSession) continue;
+
+    const destination = night ? person.home : person.workplace;
+    if (!destination || !destination.structure || destination.structure.removed ||
+        person.targetBuilding === destination ||
+        person.insideBuilding === destination) continue;
+
+    person.targetBuilding = destination;
+    person.currentPlan = {
+      type: night ? "return-home" : "go-to-work",
+      group: destination,
+      partner: null
+    };
+    person.thought = night
+      ? "Vuelve a casa al terminar la jornada"
+      : "Va a su trabajo durante el día";
+    person.thinkTimer = 3 + Math.random() * 3;
+    if (person.insideBuilding) {
+      person.exitDirection = person.body.getPosition().x >= person.insideBuilding.centerX ? 1 : -1;
+      person.aiState = "leaving";
+    } else {
+      person.aiState = "approach";
+    }
+  }
 }
 
 function updateNPCSchoolSchedule(dt) {
@@ -2565,24 +2622,60 @@ function resize() {
 }
 
 function drawBackground() {
+  const night = activeWorld === "city" && isWorldNight();
+  const hour = getWorldHour();
+  const twilight = activeWorld === "city" &&
+    ((hour >= 5 && hour < 7) || (hour >= 17 && hour < 19));
   const gradient = ctx.createLinearGradient(0, 0, 0, viewHeight);
   if (activeWorld === "ocean") {
     gradient.addColorStop(0, "#78aabd");
     gradient.addColorStop(0.58, "#b8d3d5");
     gradient.addColorStop(1, "#dce7df");
   } else {
-    gradient.addColorStop(0, "#79a9bf");
-    gradient.addColorStop(0.62, "#b8d1d4");
-    gradient.addColorStop(1, "#e0e3d7");
+    gradient.addColorStop(0, night ? "#101b38" : twilight ? "#bd806e" : "#79a9bf");
+    gradient.addColorStop(0.62, night ? "#34445e" : twilight ? "#e2ad83" : "#b8d1d4");
+    gradient.addColorStop(1, night ? "#647080" : twilight ? "#d8b99a" : "#e0e3d7");
   }
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, viewWidth, viewHeight);
-  const sun = ctx.createRadialGradient(viewWidth * 0.78, viewHeight * 0.16, 3, viewWidth * 0.78, viewHeight * 0.16, viewWidth * 0.22);
-  sun.addColorStop(0, "rgba(255,246,211,0.30)");
-  sun.addColorStop(1, "rgba(255,246,211,0)");
-  ctx.fillStyle = sun;
+  const celestialX = viewWidth * 0.78;
+  const celestialY = viewHeight * 0.16;
+  const glow = ctx.createRadialGradient(celestialX, celestialY, 3,
+    celestialX, celestialY, viewWidth * 0.22);
+  glow.addColorStop(0, night ? "rgba(160,190,255,0.17)" : "rgba(255,246,211,0.30)");
+  glow.addColorStop(1, "rgba(255,246,211,0)");
+  ctx.fillStyle = glow;
   ctx.fillRect(0, 0, viewWidth, viewHeight * 0.55);
+  ctx.save();
+  ctx.fillStyle = night ? "#e8edff" : "#ffe7a1";
+  ctx.shadowColor = night ? "#a9c3ff" : "#ffe6a0";
+  ctx.shadowBlur = night ? 18 : 22;
+  ctx.beginPath();
+  ctx.arc(celestialX, celestialY, Math.max(7, view.scale * 0.34), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  if (night) {
+    ctx.save();
+    ctx.fillStyle = "rgba(238,244,255,0.78)";
+    for (let i = 0; i < 48; i++) {
+      const x = (i * 83.17 + 19) % Math.max(1, viewWidth);
+      const y = (i * 47.31 + 13) % Math.max(1, viewHeight * 0.48);
+      ctx.globalAlpha = 0.35 + ((i * 7) % 10) / 16;
+      ctx.fillRect(x, y, 1.5, 1.5);
+    }
+    ctx.restore();
+  }
   if (activeWorld === "city") {
+    if (night) {
+      ctx.fillStyle = "rgba(255,221,130,0.12)";
+      for (const group of buildingGroups) {
+        if (!group || !group.structure || group.structure.removed) continue;
+        const p = worldToScreen(group.centerX, group.height * 0.52);
+        ctx.fillRect(p.x - 3, p.y - 5, 6, 9);
+      }
+      ctx.fillStyle = "rgba(255,231,160,0.16)";
+      ctx.fillRect(0, viewHeight * 0.68, viewWidth, viewHeight * 0.32);
+    }
     const horizon = viewHeight * 0.68;
     if (landMapStyle === "hills" || landMapStyle === "valley") {
       ctx.fillStyle = landMapStyle === "hills" ? "rgba(74,125,88,0.46)" : "rgba(82,139,112,0.42)";
@@ -4174,6 +4267,7 @@ function suppressFireAtNode(targetNode, dt) {
 }
 
 function updateNPCs(dt) {
+  updateNPCDailySchedule(dt);
   updateNPCCommunications(dt);
   updateNPCFamilies(dt);
   updateNPCRelationships(dt);
@@ -5751,6 +5845,7 @@ function frame(time) {
   }
 
   if (world && !paused && speed > 0) {
+    worldClock = (worldClock + dt * speed) % WORLD_DAY_SECONDS;
     accumulator += dt * speed;
     while (accumulator >= 1 / 60) {
       updateNPCs(1 / 60);
