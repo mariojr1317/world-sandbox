@@ -1549,6 +1549,166 @@ function makeNPCWorker(workplace, job) {
   return npc;
 }
 
+
+function createCityVehicle(x, vehicleType, owner = null, options = {}) {
+  const isFireTruck = vehicleType === "firetruck";
+  const width = isFireTruck ? 3.7 : 2.55;
+  const height = isFireTruck ? 1.12 : 0.82;
+  const laneY = isFireTruck ? 0.62 : 0.52;
+  const body = world.createKinematicBody({ position: V(x, laneY) });
+  body.createFixture(new P.Box(width * 0.5, height * 0.5), {
+    isSensor: true,
+    filterCategoryBits: 0x0008,
+    filterMaskBits: 0xFFFF
+  });
+  const vehicle = addEntry(body, {
+    kind: "vehicle",
+    vehicleType,
+    label: isFireTruck ? "Camión de bomberos" :
+      "Auto de " + (owner && owner.name ? owner.name : "un vecino"),
+    owner,
+    color: options.color || (isFireTruck ? "#c83d35" :
+      ["#397b9d", "#d6a34b", "#607b63", "#8a6e91", "#d0d4d4"][Math.floor(Math.random() * 5)]),
+    width,
+    height,
+    laneY,
+    x,
+    homeX: x,
+    routeMin: -26,
+    routeMax: 77,
+    direction: options.direction || (Math.random() < 0.5 ? -1 : 1),
+    speed: isFireTruck ? 5.1 : 1.45 + Math.random() * 0.8,
+    stopTimer: isFireTruck ? 0 : Math.random() * 2.5,
+    state: isFireTruck ? "stationed" : "cruising",
+    crew: [],
+    targetGroup: null,
+    targetNode: null,
+    destinationX: x
+  });
+  if (owner) owner.vehicle = vehicle;
+  return vehicle;
+}
+
+function updateCityVehicles(dt) {
+  if (activeWorld !== "city") return;
+
+  // Coches civiles recorren la calzada y pertenecen a un vecino adulto.
+  for (const vehicle of entries) {
+    if (!vehicle || vehicle.kind !== "vehicle" ||
+        vehicle.vehicleType === "firetruck" || vehicle.removed) continue;
+    vehicle.stopTimer = Math.max(0, (vehicle.stopTimer || 0) - dt);
+    if (vehicle.stopTimer <= 0) {
+      vehicle.x += vehicle.direction * vehicle.speed * dt;
+      if (vehicle.x >= vehicle.routeMax) {
+        vehicle.x = vehicle.routeMax;
+        vehicle.direction = -1;
+        vehicle.stopTimer = 0.8 + Math.random() * 1.8;
+      } else if (vehicle.x <= vehicle.routeMin) {
+        vehicle.x = vehicle.routeMin;
+        vehicle.direction = 1;
+        vehicle.stopTimer = 0.8 + Math.random() * 1.8;
+      }
+    }
+    vehicle.body.setTransform(V(vehicle.x, vehicle.laneY), vehicle.direction < 0 ? Math.PI : 0);
+    vehicle.body.setLinearVelocity(V(vehicle.stopTimer > 0 ? 0 : vehicle.direction * vehicle.speed, 0));
+  }
+
+  const truck = entries.find(entry =>
+    entry && entry.kind === "vehicle" && entry.vehicleType === "firetruck" && !entry.removed
+  );
+  if (!truck || !fireStation) return;
+
+  // El camión sale cuando un bombero encuentra un foco atendible.
+  if (!truck.targetGroup) {
+    const availableCrew = entries.filter(person =>
+      person && person.kind === "npc" && !person.dead && !person.removed &&
+      person.job === "Bombero" && person.fireResponseTarget &&
+      person.fireResponseNode && !person.fireResponseNode.removed &&
+      Math.max(person.fireResponseNode.surfaceFireIntensity || 0,
+        person.fireResponseNode.fireIntensity || 0) > 0.12 &&
+      (!person.fireTruck || person.fireTruck === truck)
+    );
+    if (availableCrew.length) {
+      truck.crew = availableCrew;
+      truck.targetGroup = availableCrew[0].fireResponseTarget;
+      truck.targetNode = availableCrew[0].fireResponseNode;
+      truck.state = "responding";
+      for (const firefighter of truck.crew) {
+        firefighter.fireTruck = truck;
+        firefighter.insideBuilding = null;
+        firefighter.aiState = "riding-firetruck";
+        firefighter.thought = "Viaja en el camión para atender el incendio";
+      }
+    }
+  }
+
+  if (truck.targetGroup) {
+    const lead = (truck.crew || []).find(person =>
+      person && !person.dead && !person.removed &&
+      person.fireResponseTarget === truck.targetGroup &&
+      person.fireResponseNode && !person.fireResponseNode.removed
+    );
+    if (lead) truck.targetNode = lead.fireResponseNode;
+    const node = truck.targetNode;
+    const group = truck.targetGroup;
+    const intensity = node && !node.removed
+      ? Math.max(node.surfaceFireIntensity || 0, node.fireIntensity || 0) : 0;
+    if (!group || !group.structure || group.structure.removed ||
+        !node || node.removed || intensity <= 0.12) {
+      truck.targetGroup = null;
+      truck.targetNode = null;
+      truck.destinationX = truck.homeX;
+      truck.state = "returning";
+    } else {
+      const targetX = node.x < group.centerX
+        ? group.x - group.width * 0.5 - truck.width * 0.55
+        : group.x + group.width * 0.5 + truck.width * 0.55;
+      truck.destinationX = targetX;
+      const dx = targetX - truck.x;
+      if (Math.abs(dx) > 0.72) {
+        truck.state = "responding";
+        truck.direction = Math.sign(dx);
+        truck.x += truck.direction * Math.min(Math.abs(dx), truck.speed * dt);
+      } else {
+        truck.state = "fighting";
+        truck.x = targetX;
+        suppressFireAtNode(node, dt);
+      }
+    }
+  } else if (truck.state !== "stationed") {
+    truck.state = "returning";
+    const dx = truck.homeX - truck.x;
+    if (Math.abs(dx) > 0.35) {
+      truck.direction = Math.sign(dx);
+      truck.x += truck.direction * Math.min(Math.abs(dx), truck.speed * dt);
+    } else {
+      truck.x = truck.homeX;
+      truck.state = "stationed";
+      for (let i = 0; i < (truck.crew || []).length; i++) {
+        const firefighter = truck.crew[i];
+        if (!firefighter || firefighter.dead || firefighter.removed) continue;
+        firefighter.fireTruck = null;
+        firefighter.fireResponseTarget = null;
+        firefighter.fireResponseNode = null;
+        firefighter.insideBuilding = fireStation;
+        firefighter.aiState = "working";
+        firefighter.thought = "Regresa a la estación de bomberos";
+        firefighter.body.setTransform(
+          V(fireStation.centerX + (i - (truck.crew.length - 1) * 0.5) * 0.32, 0.86), 0
+        );
+        firefighter.body.setLinearVelocity(V(0, 0));
+      }
+      truck.crew = [];
+    }
+  }
+
+  truck.body.setTransform(V(truck.x, truck.laneY), truck.direction < 0 ? Math.PI : 0);
+  truck.body.setLinearVelocity(V(
+    truck.state === "responding" || truck.state === "returning"
+      ? truck.direction * truck.speed : 0, 0
+  ));
+}
+
 function createCemeterySite() {
   cemeterySite = { left: 22.5, baseY: 0, initialWidth: 8.8 };
   cemeteryGraves = [];
@@ -1679,6 +1839,23 @@ function buildCity() {
     makeNPCWorker(citySchool, "Maestro/a");
     makeNPCWorker(citySchool, "Maestro/a");
   }
+
+  if (fireStation) {
+    const truckX = fireStation.centerX + fireStation.width * 0.5 + 1.9;
+    fireStation.fireTruck = createCityVehicle(truckX, "firetruck");
+  }
+
+  const civilianDrivers = entries.filter(person =>
+    person && person.kind === "npc" && !person.dead && !person.removed &&
+    !person.isChild && (person.ageYears || 0) >= 18 &&
+    person.job !== "Bombero" && !person.temporaryVisitor
+  ).slice(0, 4);
+  const parkedCarPositions = [-20.5, -11.5, 4.5, 48.5];
+  civilianDrivers.forEach((driver, index) => {
+    createCityVehicle(parkedCarPositions[index] ?? (-20 + index * 8), "car", driver, {
+      direction: index % 2 === 0 ? 1 : -1
+    });
+  });
 
   if (landMapStyle === "city") {
     generatedRandomBuildingCount = addRandomCityBuildings(cityRandomBuildingCount);
@@ -2411,7 +2588,8 @@ function drawWater(time) {
 }
 
 function drawEntry(entry) {
-  if (entry.removed || entry.softBody || entry.buried) return;
+  if (entry.removed || entry.softBody || entry.buried ||
+      (entry.kind === "npc" && entry.aiState === "riding-firetruck")) return;
   const p = entry.body.getPosition();
   const screen = worldToScreen(p.x, p.y);
   const angle = entry.body.getAngle();
@@ -2499,6 +2677,68 @@ function drawEntry(entry) {
         ctx.fillStyle = `rgba(76,115,78,${rustAlpha * 0.65})`;
         ctx.fillRect(-w * 0.32, h * 0.245, w * 0.62, h * 0.025);
       }
+    }
+  } else if (entry.kind === "vehicle") {
+    const isTruck = entry.vehicleType === "firetruck";
+    const chassis = entry.color || (isTruck ? "#c83d35" : "#397b9d");
+    ctx.fillStyle = "#202a30";
+    for (const wheelX of [-w * 0.31, w * 0.31]) {
+      ctx.beginPath();
+      ctx.arc(wheelX, h * 0.29, Math.max(3, h * 0.19), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#aeb9bd";
+      ctx.beginPath();
+      ctx.arc(wheelX, h * 0.29, Math.max(1.5, h * 0.075), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#202a30";
+    }
+    ctx.fillStyle = chassis;
+    ctx.strokeStyle = "#263a45";
+    ctx.lineWidth = Math.max(1, view.scale * 0.025);
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.49, -h * 0.12, w * 0.98, h * 0.42, Math.max(3, h * 0.11));
+    ctx.fill(); ctx.stroke();
+    if (isTruck) {
+      ctx.fillStyle = "#e7e8df";
+      ctx.fillRect(-w * 0.24, -h * 0.38, w * 0.47, h * 0.27);
+      ctx.fillStyle = "#b9d8e2";
+      ctx.fillRect(-w * 0.18, -h * 0.34, w * 0.13, h * 0.15);
+      ctx.fillRect(-w * 0.02, -h * 0.34, w * 0.17, h * 0.15);
+      ctx.fillStyle = "#f1c84d";
+      ctx.fillRect(-w * 0.48, h * 0.02, w * 0.94, h * 0.075);
+      ctx.fillStyle = "#343e45";
+      ctx.fillRect(w * 0.13, -h * 0.3, w * 0.28, h * 0.14);
+      ctx.fillStyle = "#f1f5f5";
+      ctx.font = "bold " + Math.max(5, h * 0.17) + "px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("BOMBEROS", -w * 0.07, h * 0.01, w * 0.42);
+      ctx.fillStyle = "#f4e7a0";
+      ctx.fillRect(w * 0.43, -h * 0.07, w * 0.055, h * 0.09);
+      ctx.fillStyle = "#d9efff";
+      ctx.fillRect(-w * 0.48, -h * 0.07, w * 0.055, h * 0.09);
+      ctx.fillStyle = "#e6eff3";
+      ctx.fillRect(-w * 0.08, -h * 0.52, w * 0.17, h * 0.09);
+      ctx.fillStyle = "#e34e4e";
+      ctx.fillRect(-w * 0.08, -h * 0.55, w * 0.07, h * 0.055);
+      ctx.fillStyle = "#398fd1";
+      ctx.fillRect(w * 0.015, -h * 0.55, w * 0.07, h * 0.055);
+    } else {
+      ctx.fillStyle = "#253b4c";
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.2, -h * 0.12);
+      ctx.lineTo(-w * 0.1, -h * 0.43);
+      ctx.lineTo(w * 0.23, -h * 0.43);
+      ctx.lineTo(w * 0.36, -h * 0.12);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#9cc4d2";
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.14, -h * 0.16);
+      ctx.lineTo(-w * 0.07, -h * 0.36);
+      ctx.lineTo(w * 0.18, -h * 0.36);
+      ctx.lineTo(w * 0.27, -h * 0.16);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#f6e6b7";
+      ctx.fillRect(w * 0.43, -h * 0.02, w * 0.045, h * 0.08);
     }
   } else if (entry.kind === "npc") {
     const bodyColor = entry.dead ? "#4b555a" :
@@ -2706,7 +2946,8 @@ function drawNPCNames() {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   for (const entry of entries) {
-    if (entry.kind !== "npc" || entry.removed || entry.buried) continue;
+    if (entry.kind !== "npc" || entry.removed || entry.buried ||
+        entry.aiState === "riding-firetruck") continue;
     const position = entry.body.getPosition();
     const point = worldToScreen(position.x, position.y + 1.02);
     const genderMark = entry.gender === "femenino" ? "♀ " : "♂ ";
@@ -2865,11 +3106,12 @@ function draw(time) {
   drawWater(time);
   drawGravityWells(time);
   if (atmosphere) atmosphere.draw(ctx, viewWidth, viewHeight, view, worldToScreen, view.scale);
-  for (const entry of entries) if (entry.kind !== "npc") drawEntry(entry);
+  for (const entry of entries) if (entry.kind !== "npc" && entry.kind !== "vehicle") drawEntry(entry);
   drawPlaneCrashEffects();
   drawBlueImpactEffects();
   if (particleWorld) particleWorld.draw(ctx, worldToScreen, view.scale);
   if (softMatter) softMatter.draw(ctx, worldToScreen, view.scale, showStructureDebug);
+  for (const entry of entries) if (entry.kind === "vehicle") drawEntry(entry);
   drawHomeDetails();
   drawCityServiceSigns();
   drawFireEffects(time);
@@ -3929,11 +4171,9 @@ function updateNPCs(dt) {
         entry.fireResponseTarget = target.group;
         entry.fireResponseNode = target.node;
         entry.fireResponseTimer = 0;
-        if (group && entry.aiState !== "evacuating" && entry.aiState !== "flee" &&
-            entry.aiState !== "falling" && entry.aiState !== "leaving") {
-          entry.exitDirection = position.x >= group.centerX ? 1 : -1;
-          entry.aiState = "leaving";
-          entry.thought = "Sale para atender un incendio";
+        if (entry.aiState !== "riding-firetruck") {
+          entry.aiState = "waiting-firetruck";
+          entry.thought = "Espera el camión de bomberos";
         }
       } else if (entry.fireResponseTarget) {
         entry.fireResponseTarget = null;
@@ -3946,39 +4186,21 @@ function updateNPCs(dt) {
       }
     }
 
-    // Los bomberos se acercan al foco desde el exterior y aplican agua solo
-    // dentro del límite vertical de dos pisos.
-    if (entry.job === "Bombero" && entry.fireResponseTarget && !group &&
-        entry.aiState !== "evacuating" && entry.aiState !== "flee" &&
-        entry.aiState !== "falling" && entry.aiState !== "leaving") {
-      const targetGroup = entry.fireResponseTarget;
-      const targetNode = entry.fireResponseNode;
-      if (!targetGroup.structure || targetGroup.structure.removed || !targetNode ||
-          targetNode.removed ||
-          targetNode.y - (targetGroup.baseY || 0) > (targetGroup.floorHeight || 2.8) * 2 + 0.3 ||
-          Math.max(targetNode.surfaceFireIntensity || 0, targetNode.fireIntensity || 0) <= 0.12) {
-        entry.fireResponseTarget = null;
-        entry.fireResponseNode = null;
-        entry.aiState = "wandering";
-        entry.thinkTimer = 1;
-        continue;
-      }
-      const targetX = targetNode.x < targetGroup.centerX
-        ? targetGroup.x - 0.45 : targetGroup.x + targetGroup.width + 0.45;
-      const dx = targetX - position.x;
-      if (Math.abs(dx) > 0.58) {
-        entry.aiState = "responding-fire";
-        entry.walkDirection = Math.sign(dx);
-        entry.thought = "Se dirige al incendio";
-        driveNPC(entry, entry.walkDirection, 1.05);
-      } else {
-        entry.aiState = "firefighting";
-        entry.thought = "Apaga el fuego con la manguera";
-        const velocityNow = body.getLinearVelocity();
-        body.applyForceToCenter(V(-velocityNow.x * body.getMass() * 5,
-          -velocityNow.y * body.getMass() * 3), true);
-        suppressFireAtNode(targetNode, dt);
-      }
+    // El equipo espera o viaja en el camión; el vehículo aplica agua al llegar.
+    if (entry.job === "Bombero" && entry.fireResponseTarget &&
+        entry.aiState !== "riding-firetruck") {
+      entry.aiState = "waiting-firetruck";
+      entry.thought = "Espera el camión para acudir al incendio";
+      const waitingVelocity = body.getLinearVelocity();
+      body.applyForceToCenter(V(-waitingVelocity.x * body.getMass() * 5,
+        -waitingVelocity.y * body.getMass() * 3), true);
+      balanceNPC(entry);
+      continue;
+    }
+    if (entry.job === "Bombero" && entry.aiState === "riding-firetruck") {
+      const ridingVelocity = body.getLinearVelocity();
+      body.applyForceToCenter(V(-ridingVelocity.x * body.getMass() * 5,
+        -ridingVelocity.y * body.getMass() * 3), true);
       balanceNPC(entry);
       continue;
     }
@@ -5173,6 +5395,28 @@ function updateNPCFireExposure(dt) {
 
 function drawFirefighterStreams() {
   if (activeWorld !== "city") return;
+  const truck = entries.find(entry =>
+    entry && entry.kind === "vehicle" && entry.vehicleType === "firetruck" &&
+    entry.state === "fighting" && entry.targetNode && !entry.targetNode.removed
+  );
+  if (truck) {
+    const a = worldToScreen(
+      truck.x + truck.direction * truck.width * 0.43,
+      truck.laneY + 0.42
+    );
+    const b = worldToScreen(truck.targetNode.x, truck.targetNode.y);
+    ctx.save();
+    ctx.strokeStyle = "rgba(112, 205, 255, 0.86)";
+    ctx.lineWidth = Math.max(2.5, view.scale * 0.065);
+    ctx.lineCap = "round";
+    ctx.shadowColor = "rgba(72, 174, 255, 0.58)";
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 - 9, b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
+  }
   for (const person of entries) {
     if (!person || person.kind !== "npc" || person.dead || person.removed ||
         person.job !== "Bombero" || person.aiState !== "firefighting" ||
@@ -5372,6 +5616,7 @@ function frame(time) {
     accumulator += dt * speed;
     while (accumulator >= 1 / 60) {
       updateNPCs(1 / 60);
+      updateCityVehicles(1 / 60);
       updateBlueImpactEffects(1 / 60);
       updateGravityWells(1 / 60);
       currentGroundMotion = advanceEarthquake(1 / 60);
