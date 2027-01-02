@@ -482,7 +482,8 @@
       if (!colliders || !colliders.length) return;
       const radius = 0.07;
       for (const entry of colliders) {
-        if (!entry || entry.removed || !entry.body || entry.kind === "softBody" || entry.softBody) continue;
+        if (!entry || entry.removed || !entry.body ||
+            entry.kind === "softBody" || entry.kind === "vehicle" || entry.softBody) continue;
         const body = entry.body;
         const center = body.getPosition();
         const angle = body.getAngle ? body.getAngle() : 0;
