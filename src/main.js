@@ -772,6 +772,93 @@ function beginNPCAffectionSession(personA, personB, kind = "family", homeOverrid
   return true;
 }
 
+function triggerRandomNPCAdventure() {
+  if (activeWorld !== "city" || !world) {
+    toast("Serius · cambia primero al mundo de ciudad");
+    return false;
+  }
+  if (!isWorldNight()) {
+    toast("Serius · usa night primero para iniciar una aventura");
+    return false;
+  }
+
+  const eligible = entries.filter(person =>
+    person && person.kind === "npc" &&
+    !person.dead && !person.removed && !person.isChild &&
+    (person.ageYears || 0) >= 18 &&
+    !person.temporaryVisitor &&
+    person.gender &&
+    !person.affectionSession &&
+    (person.affectionCooldown || 0) <= 0 &&
+    (person.griefTimer || 0) <= 0 &&
+    person.aiState !== "evacuating" &&
+    person.aiState !== "flee" &&
+    !person.drivingVehicle &&
+    person.body
+  );
+
+  const pairs = [];
+  for (let i = 0; i < eligible.length; i++) {
+    for (let j = i + 1; j < eligible.length; j++) {
+      const personA = eligible[i];
+      const personB = eligible[j];
+      if (personA.gender === personB.gender ||
+          (personA.partner === personB && personB.partner === personA) ||
+          !areNPCsPhysicallyTogether(personA, personB, 2.8)) continue;
+      pairs.push([personA, personB]);
+    }
+  }
+
+  // Baraja los pares para que la selección sea realmente aleatoria.
+  for (let i = pairs.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pairs[i], pairs[j]] = [pairs[j], pairs[i]];
+  }
+
+  let chosenPair = null;
+  for (const pair of pairs) {
+    if (beginNPCAffectionSession(pair[0], pair[1], "affair")) {
+      chosenPair = pair;
+      break;
+    }
+  }
+  if (!chosenPair) {
+    toast("Serius · no hay dos NPC adultos de sexos distintos cerca y disponibles");
+    return false;
+  }
+
+  const [personA, personB] = chosenPair;
+  for (const [person, other] of [[personA, personB], [personB, personA]]) {
+    person.memory = person.memory || [];
+    person.memory.unshift({
+      key: "serius-affair:" + other.name + ":" + Math.floor(Date.now()),
+      type: "personal",
+      detail: "Tuvo una aventura con " + other.name + ".",
+      x: person.body.getPosition().x,
+      y: person.body.getPosition().y,
+      priority: 1, confidence: 1, age: 0, ttl: 180
+    });
+    person.memory = person.memory.slice(0, 18);
+
+    const betrayedPartner = person.partner;
+    const relationship = person.relationship ||
+      (betrayedPartner && betrayedPartner.relationship);
+    if (betrayedPartner && betrayedPartner !== other &&
+        !betrayedPartner.dead && !betrayedPartner.removed && relationship) {
+      relationship.affairOccurred = true;
+      relationship.affairWith = other.name;
+      registerNPCInfidelityDiscovery(person, betrayedPartner, other, relationship);
+    }
+    person.mood = "nervioso";
+    person.moodTimer = 16;
+    person.stress = clamp((person.stress || 0) + 0.2, 0, 1);
+    person.thought = "Está pasando un momento privado con " + other.name;
+  }
+
+  toast("Serius · aventura iniciada entre " + personA.name + " y " + personB.name);
+  return true;
+}
+
 function cancelNPCAffectionSession(session, message = "El encuentro se canceló") {
   if (!session || !session.active) return;
   session.active = false;
@@ -6258,7 +6345,7 @@ window.addEventListener("keydown", event => {
   const key = event.key;
   const code = event.code;
   if (!event.repeat && /^[a-z]$/i.test(key)) {
-    typedCodeBuffer = (typedCodeBuffer + key.toLowerCase()).slice(-5);
+    typedCodeBuffer = (typedCodeBuffer + key.toLowerCase()).slice(-6);
     if (typedCodeBuffer === "crazy") {
       setCameraEventTracking(true);
       typedCodeBuffer = "";
@@ -6272,6 +6359,9 @@ window.addEventListener("keydown", event => {
     } else if (typedCodeBuffer.endsWith("day")) {
       worldClock = 12 * WORLD_HOUR_SECONDS;
       toast("Día activado · 12:00");
+      typedCodeBuffer = "";
+    } else if (typedCodeBuffer === "serius") {
+      triggerRandomNPCAdventure();
       typedCodeBuffer = "";
     }
   } else if (!/^[a-z]$/i.test(key)) {
