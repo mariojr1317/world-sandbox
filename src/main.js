@@ -1914,7 +1914,7 @@ function buildCity() {
   const civilianDrivers = entries.filter(person =>
     person && person.kind === "npc" && !person.dead && !person.removed &&
     !person.isChild && (person.ageYears || 0) >= 18 &&
-    person.job !== "Bombero" && !person.temporaryVisitor
+    !person.job && !person.workplace && !person.temporaryVisitor
   ).slice(0, 4);
   const parkedCarPositions = [-20.5, -11.5, 4.5, 48.5];
   civilianDrivers.forEach((driver, index) => {
