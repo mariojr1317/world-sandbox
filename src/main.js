@@ -6245,6 +6245,14 @@ window.addEventListener("keydown", event => {
     } else if (typedCodeBuffer === "clear") {
       setCameraEventTracking(false);
       typedCodeBuffer = "";
+    } else if (typedCodeBuffer === "night") {
+      worldClock = 21 * WORLD_HOUR_SECONDS;
+      toast("Noche activada · 21:00");
+      typedCodeBuffer = "";
+    } else if (typedCodeBuffer.endsWith("day")) {
+      worldClock = 12 * WORLD_HOUR_SECONDS;
+      toast("Día activado · 12:00");
+      typedCodeBuffer = "";
     }
   } else if (!/^[a-z]$/i.test(key)) {
     typedCodeBuffer = "";
