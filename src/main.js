@@ -61,6 +61,8 @@ let fireEmberParticles = []; // Brasas decorativas: no colisionan ni alteran mat
 let blueImpactEffects = [];
 let toastTimer = 0;
 let view = { x: 0, y: 5.1, scale: 34 };
+// Flechas mantenidas para desplazar la cámara de forma continua.
+const cameraKeys = new Set();
 let viewWidth = 0;
 let viewHeight = 0;
 let dpr = 1;
@@ -5205,6 +5207,21 @@ function frame(time) {
   requestAnimationFrame(frame);
   const dt = Math.min((time - (lastFrame || time)) / 1000, 0.04);
   lastFrame = time;
+
+  // Desplazamiento de cámara proporcional al tamaño visible, independiente
+  // de la velocidad de simulación o de si el mundo está pausado.
+  let cameraDX = 0, cameraDY = 0;
+  if (cameraKeys.has("ArrowLeft")) cameraDX--;
+  if (cameraKeys.has("ArrowRight")) cameraDX++;
+  if (cameraKeys.has("ArrowUp")) cameraDY++;
+  if (cameraKeys.has("ArrowDown")) cameraDY--;
+  if (cameraDX || cameraDY) {
+    const length = Math.hypot(cameraDX, cameraDY);
+    const worldUnitsPerSecond = 430 / Math.max(14, view.scale);
+    view.x += cameraDX / length * worldUnitsPerSecond * dt;
+    view.y += cameraDY / length * worldUnitsPerSecond * dt;
+  }
+
   if (world && !paused && speed > 0) {
     accumulator += dt * speed;
     while (accumulator >= 1 / 60) {
@@ -5485,10 +5502,48 @@ function finishPointer(event) {
 }
 canvas.addEventListener("pointerup", finishPointer);
 canvas.addEventListener("pointercancel", event => { if (event.pointerType === "touch") touchPoints.delete(event.pointerId); pointerState = null; });
+function zoomCamera(factor) {
+  view.scale = clamp(view.scale * factor, 14, 85);
+}
+
+function isCameraKeyBlocked(target) {
+  if (!target) return false;
+  const tag = String(target.tagName || "").toLowerCase();
+  return target.isContentEditable ||
+    ["input", "textarea", "select", "button"].includes(tag);
+}
+
+window.addEventListener("keydown", event => {
+  if (isCameraKeyBlocked(event.target)) return;
+
+  const key = event.key;
+  const code = event.code;
+  if (key === "ArrowLeft" || key === "ArrowRight" ||
+      key === "ArrowUp" || key === "ArrowDown") {
+    cameraKeys.add(key);
+    event.preventDefault();
+    return;
+  }
+
+  // + puede llegar como "+" o "=" según el teclado; también admite el teclado numérico.
+  if (key === "+" || key === "=" || code === "NumpadAdd") {
+    if (!event.repeat) zoomCamera(1.12);
+    event.preventDefault();
+  } else if (key === "-" || key === "_" || code === "NumpadSubtract") {
+    if (!event.repeat) zoomCamera(1 / 1.12);
+    event.preventDefault();
+  }
+});
+
+window.addEventListener("keyup", event => {
+  cameraKeys.delete(event.key);
+});
+window.addEventListener("blur", () => cameraKeys.clear());
+
 canvas.addEventListener("wheel", event => {
   event.preventDefault();
   const before = screenToWorld(event.clientX, event.clientY);
-  view.scale = clamp(view.scale * (event.deltaY < 0 ? 1.1 : 0.9), 14, 85);
+  zoomCamera(event.deltaY < 0 ? 1.1 : 0.9);
   const after = screenToWorld(event.clientX, event.clientY);
   view.x += before.x - after.x;
   view.y += before.y - after.y;
