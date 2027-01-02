@@ -5791,7 +5791,10 @@ function frame(time) {
           waterDensity: 1,
           // Los NPC son personajes móviles, no cuerpos de prueba para empujar la malla.
           // Excluirlos evita que sus pasos transfieran fuerzas artificiales a la estructura.
-          colliders: entries.filter(entry => entry.kind !== "npc")
+          // Ni personas ni vehículos ejercen presión sobre la malla estructural.
+          colliders: entries.filter(entry =>
+            entry.kind !== "npc" && entry.kind !== "vehicle"
+          )
         });
         syncSoftStructures();
         syncBuildingPhysics(1 / 60);
