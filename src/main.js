@@ -34,9 +34,10 @@ let generatedRandomBuildingCount = 0;
 let paused = false;
 let speed = 1;
 let simulationVisualTime = 0;
-// Un día completo dura 240 segundos simulados: 120 de luz y 120 de noche.
-let worldClock = 8 * 10;
-const WORLD_DAY_SECONDS = 240;
+// Un día completo dura 1.200 segundos simulados (20 minutos a x1).
+// Cada hora del reloj equivale a 50 segundos de simulación.
+let worldClock = 7 * 50;
+const WORLD_DAY_SECONDS = 1200;
 const WORLD_HOUR_SECONDS = WORLD_DAY_SECONDS / 24;
 let lastFrame = 0;
 let accumulator = 0;
@@ -79,7 +80,7 @@ function getWorldHour() {
 }
 function isWorldNight() {
   const hour = getWorldHour();
-  return hour >= 18 || hour < 6;
+  return hour >= 20 || hour < 6;
 }
 function getWorldTimeLabel() {
   const hour = Math.floor(getWorldHour());
@@ -1482,7 +1483,10 @@ function updateNPCArrivals(dt) {
 
 function updateNPCDailySchedule(dt) {
   if (activeWorld !== "city") return;
-  const night = isWorldNight();
+  const hour = getWorldHour();
+  // Turno adulto: salida hacia el trabajo desde las 06:00 y regreso a casa
+  // al terminar a las 18:00. El margen de mañana permite los desplazamientos.
+  const offDuty = hour >= 18 || hour < 6;
   for (const person of entries) {
     if (!person || person.kind !== "npc" || person.dead || person.removed ||
         person.temporaryVisitor || person.isChild || (person.ageYears || 0) < 18 ||
@@ -1491,18 +1495,20 @@ function updateNPCDailySchedule(dt) {
         person.aiState === "evacuating" || person.aiState === "flee" ||
         person.aiState === "repairing" || person.affectionSession) continue;
 
-    const destination = night ? person.home : person.workplace;
+    const destination = offDuty ? person.home : person.workplace;
+    // Algunos empleados iniciales todavía no tienen vivienda asignada;
+    // permanecen en su puesto al terminar el turno en vez de perder su objetivo.
     if (!destination || !destination.structure || destination.structure.removed ||
         person.targetBuilding === destination ||
         person.insideBuilding === destination) continue;
 
     person.targetBuilding = destination;
     person.currentPlan = {
-      type: night ? "return-home" : "go-to-work",
+      type: offDuty ? "return-home" : "go-to-work",
       group: destination,
       partner: null
     };
-    person.thought = night
+    person.thought = offDuty
       ? "Vuelve a casa al terminar la jornada"
       : "Va a su trabajo durante el día";
     person.thinkTimer = 3 + Math.random() * 3;
@@ -1517,11 +1523,14 @@ function updateNPCDailySchedule(dt) {
 
 function updateNPCSchoolSchedule(dt) {
   if (!citySchool || !citySchool.structure || citySchool.structure.removed) return;
-  schoolScheduleTimer -= dt;
-  if (schoolScheduleTimer > 0) return;
-  schoolIsOpen = !schoolIsOpen;
-  schoolScheduleTimer = schoolIsOpen ? 42 : 30;
-  toast(schoolIsOpen ? "La escuela abrió sus puertas" : "Terminó la jornada escolar");
+  const hour = getWorldHour();
+  // Se abre desde las 06:00 para dar tiempo de llegar y cierra a las 17:00.
+  const shouldBeOpen = hour >= 6 && hour < 17;
+  if (shouldBeOpen === schoolIsOpen) return;
+  schoolIsOpen = shouldBeOpen;
+  toast(schoolIsOpen
+    ? "La escuela abrió · comienza la jornada escolar"
+    : "Terminó la jornada escolar");
 }
 
 function updateNPCFamilies(dt) {
@@ -4304,7 +4313,12 @@ function updateNPCs(dt) {
         } else entry.stuckTimer = 0;
         entry.stuckSamplePosition = { x: currentPosition.x, y: currentPosition.y };
         entry.stuckSampleTimer = 0;
-        if ((entry.stuckTimer || 0) >= 3.2 &&
+        // Las rutas de trabajo y estudio pueden atravesar buena parte de la ciudad.
+        // Se tolera más tiempo sin avance antes de descartar una ruta válida.
+        const routeTimeout = entry.targetBuilding &&
+          (entry.targetBuilding === entry.workplace || entry.targetBuilding === citySchool)
+          ? 12 : 3.2;
+        if ((entry.stuckTimer || 0) >= routeTimeout &&
             entry.aiState !== "resting" && entry.aiState !== "repairing") {
           entry.stuckTimer = 0;
           if (entry.insideBuilding && entry.insideBuilding.structure &&
@@ -4316,6 +4330,16 @@ function updateNPCs(dt) {
             entry.exitDirection = position.x >= blockedBuilding.centerX ? 1 : -1;
             entry.aiState = "leaving";
             entry.thought = "Busca otra salida porque el camino está bloqueado";
+          } else if (entry.targetBuilding &&
+              (entry.targetBuilding === entry.workplace || entry.targetBuilding === citySchool)) {
+            // Conserva el destino laboral/escolar y vuelve a intentarlo;
+            // la siguiente actualización de ruta no lo sustituye por paseo libre.
+            entry.aiState = "approach";
+            entry.thinkTimer = 0.5;
+            entry.body.setLinearVelocity(V(0, entry.body.getLinearVelocity().y));
+            entry.thought = entry.targetBuilding === citySchool
+              ? "Busca una entrada accesible a la escuela"
+              : "Busca una entrada accesible a su trabajo";
           } else {
             entry.targetBuilding = null;
             entry.currentPlan = null;
