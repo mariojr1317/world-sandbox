@@ -33,6 +33,7 @@ let cityRandomBuildingCount = 2;
 let generatedRandomBuildingCount = 0;
 let paused = false;
 let speed = 1;
+let simulationVisualTime = 0;
 // Un día completo dura 240 segundos simulados: 120 de luz y 120 de noche.
 let worldClock = 8 * 10;
 const WORLD_DAY_SECONDS = 240;
@@ -5845,6 +5846,7 @@ function frame(time) {
   }
 
   if (world && !paused && speed > 0) {
+    simulationVisualTime += dt * speed * 1000;
     worldClock = (worldClock + dt * speed) % WORLD_DAY_SECONDS;
     accumulator += dt * speed;
     while (accumulator >= 1 / 60) {
@@ -5929,7 +5931,7 @@ function frame(time) {
     const count = document.querySelector("#matter-count");
     if (count) count.textContent = softMatter.bodies.reduce((sum, body) => sum + body.nodes.length, 0) + " / " + softMatter.bodies.reduce((sum, body) => sum + body.springs.length, 0);
   }
-  draw(time);
+  draw(simulationVisualTime);
 }
 
 function useSeaTool(point, hit) {
@@ -6309,6 +6311,26 @@ document.querySelectorAll("[data-particle-tool]").forEach(button => button.addEv
   toast(activeParticleTool ? "Emisor activo: " + button.textContent.trim() + " · arrastra en el escenario" : "Emisión desactivada");
 }));
 document.querySelectorAll("[data-object]").forEach(button => button.addEventListener("click", () => spawn(button.dataset.object)));
+
+function setSimulationSpeed(nextSpeed, announce = false) {
+  const allowedSpeeds = [1, 2, 3, 4, 5];
+  const parsedSpeed = Number(nextSpeed);
+  if (!allowedSpeeds.includes(parsedSpeed)) return;
+  speed = parsedSpeed;
+  document.querySelectorAll("[data-speed]").forEach(button => {
+    const active = Number(button.dataset.speed) === speed;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  const output = document.querySelector("#speed-value");
+  if (output) output.textContent = "x" + speed;
+  if (announce) toast("Velocidad de simulación: x" + speed);
+}
+document.querySelectorAll("[data-speed]").forEach(button =>
+  button.addEventListener("click", () => setSimulationSpeed(button.dataset.speed, true))
+);
+setSimulationSpeed(speed);
+
 document.querySelector("#pause-btn").addEventListener("click", event => {
   paused = !paused;
   event.currentTarget.textContent = paused ? "▶ Continuar" : "Ⅱ Pausar";
