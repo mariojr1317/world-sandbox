@@ -1450,7 +1450,9 @@ function updateNPCFamilies(dt) {
     }
     const affectionCooldown = Math.max(parentA.affectionCooldown || 0, parentB.affectionCooldown || 0);
     if (affectionCooldown > 0) {
-      home.familyNextAttempt = Math.max(home.familyNextAttempt, affectionCooldown);
+      // Mantiene sincronizado el temporizador del hogar con el enfriamiento real
+      // de la pareja; no añade segundos extra en cada iteración.
+      home.familyNextAttempt = affectionCooldown;
       continue;
     }
     if (parentA.affectionSession || parentB.affectionSession) continue;
@@ -5075,7 +5077,7 @@ function updateNPCFireExposure(dt) {
     if (person.insideBuilding) continue; // El daño interior por humo ya se procesa en updateNPCs.
     const p = person.body.getPosition();
     let nearestFlame = Infinity;
-    let flameIntensity = 0;    let flameSourceX = p.x;
+    let flameIntensity = 0;
     for (const group of buildingGroups) {
       if (!group.structure || group.structure.removed || group.fireLevel <= 0.015) continue;
       for (const node of group.structure.nodes) {
@@ -5090,7 +5092,6 @@ function updateNPCFireExposure(dt) {
         if (distance < nearestFlame) {
           nearestFlame = distance;
           flameIntensity = intensity;
-          flameSourceX = node.x;
         }
       }
     }
@@ -5104,6 +5105,7 @@ function updateNPCFireExposure(dt) {
       if (person.health <= 0) killNPC(person, "quemaduras");
     } else if (nearestFlame < 2.6) {
       person.smokeExposure = (person.smokeExposure || 0) + dt;
+      sendNPCAwayFromFire(person, p);
       person.health = Math.max(0, person.health - dt * 0.65);
       if (person.health <= 0) killNPC(person, "exposición al humo");
     } else {
